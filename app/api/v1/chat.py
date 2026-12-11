@@ -6,8 +6,9 @@ import time
 import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
@@ -138,8 +139,22 @@ async def _save_answer(
         ).scalar_one()
 
 
+# Shown in Swagger UI. No conversationId: a made-up id is answered with 404
+CHAT_EXAMPLES = {
+    "new conversation": {
+        "summary": "New conversation",
+        "description": "To ask a follow-up, add the conversationId returned in the `meta` event.",
+        "value": {"message": "What are the steps of a stock take?"},
+    }
+}
+
+
 @router.post("/chat")
-async def chat(body: ChatRequest, request: Request, user: User = Depends(current_user)):
+async def chat(
+    request: Request,
+    body: Annotated[ChatRequest, Body(openapi_examples=CHAT_EXAMPLES)],
+    user: User = Depends(current_user),
+):
     state = request.app.state
     if not state.rate_limiter.allow(user.id):
         raise HTTPException(429, "Too many questions, please try again in a moment.")

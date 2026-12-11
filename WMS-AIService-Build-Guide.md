@@ -323,7 +323,7 @@ Today's date (Vietnam time) is attached to the user message.
 
 | Endpoint | Description |
 |---|---|
-| `POST /api/v1/ingestion/documents` | multipart `file`, `title?`, `external_id?` (default: file name). Same `external_id` → re-index; unchanged hash → skip. Returns 202 |
+| `POST /api/v1/ingestion/documents` | multipart `file`, `title?` (default: file name). Same file name → re-index; unchanged hash → skip. Returns 202 |
 | `GET /api/v1/ingestion/documents` | list and status |
 | `POST /api/v1/ingestion/documents/{id}/reindex` | re-index from the stored file |
 | `DELETE /api/v1/ingestion/documents/{id}` | delete the document and its chunks |

@@ -28,8 +28,8 @@ async def upload_document(
     request: Request,
     background: BackgroundTasks,
     file: UploadFile = File(),
-    title: str | None = Form(None),
-    external_id: str | None = Form(None),
+    # An empty default keeps Swagger UI from pre-filling the field with "string"
+    title: str = Form("", description="Optional. Defaults to the file name."),
     uploader: str = Depends(admin_or_webhook),
 ):
     settings = request.app.state.settings
@@ -46,8 +46,9 @@ async def upload_document(
 
     s = settings.db_schema
     content_hash = hashlib.sha256(data).hexdigest()
-    external_id = (external_id or "").strip() or filename
-    title = (title or "").strip() or PurePosixPath(filename).stem
+    # The file name identifies the document: uploading it again replaces the old version
+    external_id = filename
+    title = title.strip() or PurePosixPath(filename).stem
 
     async with request.app.state.engine.begin() as conn:
         existing = (
