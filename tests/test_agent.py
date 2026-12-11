@@ -36,8 +36,8 @@ async def run(graph, roles=("Staff",)):
 
 def test_staff_only_gets_document_search():
     assert [t["name"] for t in tools_for(user("Staff"))] == ["search_documents"]
-    assert len(tools_for(user("Manager"))) == 7
-    assert len(tools_for(user("Admin"))) == 7
+    assert len(tools_for(user("Manager"))) == 18
+    assert len(tools_for(user("Admin"))) == 18
 
 
 def test_tool_schemas_forbid_extra_fields():
@@ -150,3 +150,25 @@ async def test_stock_tool_forwards_user_token_and_escapes_path():
 
 def test_like_escapes_wildcards():
     assert like("50%_a\\") == "%50\\%\\_a\\\\%"
+
+
+async def test_location_tool_calls_backend_and_is_denied_to_staff():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"warehouseId": "W1", "lotInfors": []})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://wms.test/WarehouseAPI/"
+    ) as http:
+        arguments = {"location_id": "W1.1.1.1.1"}
+        ctx = ToolContext(user=user("Staff"), engine=None, retriever=None, http=http)
+        _, is_error = await execute_tool("get_location_info", arguments, ctx)
+        assert is_error and not seen
+
+        ctx.user = user("Manager")
+        output, is_error = await execute_tool("get_location_info", arguments, ctx)
+
+    assert not is_error and '"lotInfors": []' in output
+    assert seen == ["/WarehouseAPI/Location/GetInforByLocationId/W1.1.1.1.1"]

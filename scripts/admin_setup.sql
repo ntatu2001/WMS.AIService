@@ -15,7 +15,11 @@ GRANT SELECT ON
   public."InventoryReceipts", public."InventoryReceiptEntries", public."ReceiptLots",
   public."InventoryIssues", public."InventoryIssueEntries", public."IssueLots",
   public."Materials", public."MaterialProperties", public."Suppliers",
-  public."Customers", public."Warehouses", public."Employees"
+  public."Customers", public."Warehouses", public."Employees",
+  public."Locations", public."LocationProperties", public."MaterialClasses",
+  public."MaterialLots", public."MaterialLotProperties", public."MaterialSubLots",
+  public."InventoryLogs", public."StockTakes", public."StockTakeSubLots",
+  public."StockLocationHistories"
 TO wms_ai;
 
 -- With Row Level Security on, wms_ai needs a read policy, otherwise queries return no rows.
@@ -27,7 +31,11 @@ BEGIN
     WHERE c.relnamespace = 'public'::regnamespace AND c.relrowsecurity
       AND c.relname IN ('InventoryReceipts','InventoryReceiptEntries','ReceiptLots',
         'InventoryIssues','InventoryIssueEntries','IssueLots','Materials','MaterialProperties',
-        'Suppliers','Customers','Warehouses','Employees')
+        'Suppliers','Customers','Warehouses','Employees','Locations','LocationProperties',
+        'MaterialClasses','MaterialLots','MaterialLotProperties','MaterialSubLots',
+        'InventoryLogs','StockTakes','StockTakeSubLots','StockLocationHistories')
+      AND NOT EXISTS (SELECT 1 FROM pg_policy p
+        WHERE p.polrelid = c.oid AND p.polname = 'wms_ai_read')
   LOOP
     EXECUTE format('CREATE POLICY wms_ai_read ON public.%I FOR SELECT TO wms_ai USING (true)', t);
   END LOOP;
