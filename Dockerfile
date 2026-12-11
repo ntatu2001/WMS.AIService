@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 WORKDIR /app
 
-# Cài đúng phiên bản đã khoá trong uv.lock
+# Install the exact versions locked in uv.lock
 COPY pyproject.toml uv.lock ./
 RUN pip install --no-cache-dir uv \
     && uv export --frozen --no-dev --no-emit-project -o requirements.txt \

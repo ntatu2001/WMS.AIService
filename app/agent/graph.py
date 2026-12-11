@@ -44,7 +44,7 @@ def initial_state(messages: list[Any], user: User) -> AgentState:
 
 
 def _register_source(sources: list[dict], citation) -> dict:
-    """Đánh số nguồn theo thứ tự xuất hiện; cùng một đoạn tài liệu dùng cùng số."""
+    """Number sources by first appearance; the same document chunk keeps its number."""
     source = getattr(citation, "source", "")
     cited_text = getattr(citation, "cited_text", "")
     entry = next((s for s in sources if s["source"] == source), None)
@@ -72,7 +72,7 @@ def build_graph(
         sources = list(state["sources"])
         request: dict[str, Any] = {}
         if state["tool_rounds"] >= MAX_TOOL_ROUNDS:
-            # Giữ nguyên tools/system giữa lượt, chỉ cấm gọi thêm
+            # Keep tools/system unchanged within a turn, only forbid further calls
             request["tool_choice"] = {"type": "none"}
 
         async with anthropic.messages.stream(
@@ -104,7 +104,7 @@ def build_graph(
             + (getattr(usage, "cache_read_input_tokens", 0) or 0)
         )
         return {
-            # Nối nguyên content (kể cả thinking) trong cùng một lượt
+            # Append content unmodified (thinking included) within a turn
             "messages": [*state["messages"], {"role": "assistant", "content": message.content}],
             "sources": sources,
             "usage": {
@@ -139,7 +139,7 @@ def build_graph(
         }
 
     def next_step(state: AgentState) -> str:
-        # stop_reason khác tool_use (refusal, max_tokens) thì không chạy tool dở dang
+        # Other stop reasons (refusal, max_tokens) must not run a half-written tool call
         if state["stop_reason"] == "tool_use" and state["tool_rounds"] < MAX_TOOL_ROUNDS:
             return "tools"
         return END

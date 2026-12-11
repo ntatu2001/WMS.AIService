@@ -1,4 +1,4 @@
-"""Lịch sử hội thoại của chính người gọi."""
+"""The caller's own conversation history."""
 
 import uuid
 
@@ -35,7 +35,7 @@ async def list_messages(
             {"id": conversation_id, "user_id": user.id},
         )
         if owned.first() is None:
-            raise HTTPException(404, "Không tìm thấy hội thoại.")
+            raise HTTPException(404, "Conversation not found.")
         rows = await conn.execute(
             text(
                 f'SELECT id, role, content, sources, created_at AS "createdAt" FROM {s}.messages '
@@ -57,5 +57,5 @@ async def delete_conversation(
             {"id": conversation_id, "user_id": user.id},
         )
     if result.rowcount == 0:
-        raise HTTPException(404, "Không tìm thấy hội thoại.")
+        raise HTTPException(404, "Conversation not found.")
     return Response(status_code=204)

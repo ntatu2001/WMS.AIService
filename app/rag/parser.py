@@ -1,4 +1,4 @@
-"""Chuyển tài liệu sang Markdown và chia chunk."""
+"""Convert documents to Markdown and split them into chunks."""
 
 import io
 import re
@@ -30,7 +30,7 @@ class ParsedChunk:
 def to_markdown(filename: str, data: bytes) -> str:
     extension = Path(filename).suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
-        raise ParseError(f"Không hỗ trợ định dạng {extension or '(không có đuôi)'}.")
+        raise ParseError(f"Unsupported format {extension or '(no extension)'}.")
     try:
         if extension == ".md":
             text = data.decode("utf-8-sig")
@@ -40,10 +40,10 @@ def to_markdown(filename: str, data: bytes) -> str:
             )
             text = result.markdown
     except Exception as exc:
-        raise ParseError(f"Không đọc được file: {type(exc).__name__}") from exc
+        raise ParseError(f"Cannot read the file: {type(exc).__name__}") from exc
     if not text.strip():
-        raise ParseError("Không trích được chữ từ file (có thể là PDF scan).")
-    # PostgreSQL không lưu được ký tự NUL
+        raise ParseError("No text could be extracted (the PDF may be a scan).")
+    # PostgreSQL cannot store the NUL character
     return text.replace("\x00", "")
 
 
@@ -70,10 +70,10 @@ def chunk_markdown(markdown: str) -> list[ParsedChunk]:
 def parse_document(filename: str, data: bytes) -> list[ParsedChunk]:
     chunks = chunk_markdown(to_markdown(filename, data))
     if not chunks:
-        raise ParseError("Tài liệu không có nội dung ngoài tiêu đề.")
+        raise ParseError("The document has no content besides headings.")
     return chunks
 
 
 def split_paragraphs(content: str) -> list[str]:
-    """Đơn vị trích dẫn: Claude trích nguyên block, nên tách theo đoạn văn."""
+    """Citation unit: Claude cites whole blocks, so split by paragraph."""
     return [p.strip() for p in re.split(r"\n\s*\n", content) if p.strip()]

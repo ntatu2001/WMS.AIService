@@ -1,4 +1,4 @@
-"""Tải lên, liệt kê, index lại và xoá tài liệu."""
+"""Upload, list, re-index and delete documents."""
 
 import hashlib
 import uuid
@@ -36,13 +36,13 @@ async def upload_document(
     filename = PurePosixPath((file.filename or "").replace("\\", "/")).name
     extension = PurePosixPath(filename).suffix.lower()
     if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(415, "Chỉ nhận file .md, .pdf, .docx.")
+        raise HTTPException(415, "Only .md, .pdf and .docx files are accepted.")
     limit = settings.max_upload_mb * 1024 * 1024
     data = await file.read(limit + 1)
     if len(data) > limit:
-        raise HTTPException(413, f"File vượt quá {settings.max_upload_mb} MB.")
+        raise HTTPException(413, f"The file is larger than {settings.max_upload_mb} MB.")
     if not data:
-        raise HTTPException(400, "File rỗng.")
+        raise HTTPException(400, "The file is empty.")
 
     s = settings.db_schema
     content_hash = hashlib.sha256(data).hexdigest()
@@ -117,7 +117,7 @@ async def reindex_document(document_id: uuid.UUID, request: Request, background:
             {"id": document_id},
         )
     if result.rowcount == 0:
-        raise HTTPException(404, "Không tìm thấy tài liệu.")
+        raise HTTPException(404, "Document not found.")
     background.add_task(request.app.state.indexer.index_document, document_id)
     return {"id": str(document_id), "status": "processing"}
 
@@ -130,5 +130,5 @@ async def delete_document(document_id: uuid.UUID, request: Request):
             text(f"DELETE FROM {s}.documents WHERE id = :id"), {"id": document_id}
         )
     if result.rowcount == 0:
-        raise HTTPException(404, "Không tìm thấy tài liệu.")
+        raise HTTPException(404, "Document not found.")
     return Response(status_code=204)

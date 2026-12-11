@@ -1,4 +1,4 @@
-"""Embed chunk và ghi vào DB."""
+"""Embed chunks and write them to the database."""
 
 import asyncio
 import logging
@@ -13,7 +13,7 @@ from app.rag.tokenizer_vi import term_frequencies
 
 logger = logging.getLogger(__name__)
 
-# Chunk tối đa khoảng 500 token nên 128 chunk luôn dưới giới hạn 120K token mỗi lô của Voyage
+# A chunk is about 500 tokens at most, so 128 chunks stay under Voyage's 120K tokens per batch
 EMBED_BATCH = 128
 
 
@@ -58,14 +58,16 @@ class Indexer:
             return
         try:
             chunks = await asyncio.to_thread(parse_document, row.filename, bytes(row.file))
-            # Gọi Voyage xong mới mở transaction: re-index lỗi thì bản cũ vẫn còn
+            # Open the transaction after Voyage returns: a failed re-index keeps the old chunks
             vectors = await self.embed_documents(
                 [embedding_text(c.heading_path, c.content) for c in chunks]
             )
             await self._replace_chunks(document_id, row.content_hash, chunks, vectors)
         except Exception as exc:
-            logger.exception("Index tài liệu %s thất bại", document_id)
-            reason = str(exc) if isinstance(exc, ParseError) else f"Lỗi index: {type(exc).__name__}"
+            logger.exception("Indexing document %s failed", document_id)
+            reason = (
+                str(exc) if isinstance(exc, ParseError) else f"Indexing error: {type(exc).__name__}"
+            )
             async with self.engine.begin() as conn:
                 await conn.execute(
                     text(
@@ -94,7 +96,7 @@ class Indexer:
                 )
             ).scalar_one_or_none()
             if current != content_hash:
-                return  # đã bị xoá hoặc được tải lên bản mới trong lúc embed
+                return  # deleted or re-uploaded while embedding
             await conn.execute(
                 text(f"DELETE FROM {s}.chunks WHERE document_id = :id"), {"id": document_id}
             )
@@ -140,7 +142,7 @@ class Indexer:
             )
 
     async def resume_processing(self) -> None:
-        """Chạy lại tài liệu còn kẹt ở 'processing' (service tắt giữa chừng)."""
+        """Re-run documents stuck in 'processing' (service stopped midway)."""
         async with self.engine.connect() as conn:
             ids = (
                 await conn.execute(

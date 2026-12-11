@@ -25,18 +25,18 @@ def test_tokenizer_empty_input():
 
 
 def test_chunking_keeps_heading_path_and_drops_heading_only():
-    markdown = "# Nhập kho\n\n## Kiểm tra\n\nĐối chiếu số lượng.\n\n## Trống\n"
+    markdown = "# Receiving\n\n## Inspection\n\nCheck the quantity.\n\n## Empty\n"
     chunks = chunk_markdown(markdown)
     assert [(c.ordinal, c.heading_path, c.content) for c in chunks] == [
-        (0, "Nhập kho › Kiểm tra", "Đối chiếu số lượng.")
+        (0, "Receiving › Inspection", "Check the quantity.")
     ]
 
 
 def test_chunking_splits_long_sections():
-    body = " ".join(f"Câu số {i} mô tả thao tác kiểm tra hàng trong kho." for i in range(200))
-    chunks = chunk_markdown(f"# Dài\n\n{body}")
+    body = " ".join(f"Sentence {i} describes a goods inspection step." for i in range(200))
+    chunks = chunk_markdown(f"# Long\n\n{body}")
     assert len(chunks) > 1
-    assert all(c.heading_path == "Dài" for c in chunks)
+    assert all(c.heading_path == "Long" for c in chunks)
     assert [c.ordinal for c in chunks] == list(range(len(chunks)))
 
 

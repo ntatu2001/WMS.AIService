@@ -1,8 +1,9 @@
-"""Đo recall@6 của retrieval: python -m eval.run [eval/questions.jsonl]
+"""Measure retrieval recall@6: python -m eval.run [eval/questions.jsonl]
 
-Mỗi dòng câu hỏi là một JSON:
-{"question": "...", "document": "<external_id>", "evidence": "<đoạn chữ phải có trong chunk>"}
-`evidence` chép nguyên văn một cụm ngắn từ tài liệu; trúng khi có chunk của đúng tài liệu chứa nó.
+Each question line is one JSON object:
+{"question": "...", "document": "<external_id>", "evidence": "<text the chunk must contain>"}
+`evidence` is a short phrase copied verbatim from the document; a hit is a chunk of that
+document containing it.
 """
 
 import asyncio
@@ -37,7 +38,7 @@ async def main(path: Path) -> None:
         )
         documents = {row.id: row.external_id for row in rows}
     if unknown := {q["document"] for q in questions} - set(documents.values()):
-        raise SystemExit(f"Tài liệu chưa được index: {', '.join(sorted(unknown))}")
+        raise SystemExit(f"Documents not indexed yet: {', '.join(sorted(unknown))}")
 
     for mode, rerank in CONFIGS:
         misses = []
@@ -50,9 +51,9 @@ async def main(path: Path) -> None:
             ):
                 misses.append(q["question"])
         recall = 1 - len(misses) / len(questions)
-        print(f"{mode:7} rerank={rerank!s:5} recall@6 = {recall:.3f} ({len(questions)} câu)")
+        print(f"{mode:7} rerank={rerank!s:5} recall@6 = {recall:.3f} ({len(questions)} questions)")
         for question in misses:
-            print(f"    trượt: {question}")
+            print(f"    missed: {question}")
     await engine.dispose()
 
 

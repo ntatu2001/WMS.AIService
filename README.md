@@ -1,14 +1,14 @@
 # WMS.AIService
 
-Service hỏi đáp tiếng Việt cho hệ thống WMS: tài liệu nội bộ (hybrid RAG: pgvector + BM25 + rerank), phiếu nhập/xuất (SQL chỉ đọc) và tồn kho (API của `WMS.Backend.Practice`).
+A question answering service for the warehouse management system (WMS). It covers internal documents (hybrid RAG: pgvector + BM25 + rerank), receipt and issue orders (read-only SQL) and stock (`WMS.Backend.Practice` API), and replies in the user's language.
 
-Đặc tả: [WMS-AIService-Build-Guide.md](WMS-AIService-Build-Guide.md). Khác với đặc tả: DB dùng Supabase thay cho Docker (backup trong `DB_Backups` là định dạng SQL Server nên không restore vào PostgreSQL được).
+Spec: [WMS-AIService-Build-Guide.md](WMS-AIService-Build-Guide.md). One difference: the database is on Supabase instead of Docker, because the backups in `DB_Backups` are SQL Server files and cannot be restored into PostgreSQL.
 
-## Cài đặt
+## Setup
 
-1. Chạy [scripts/admin_setup.sql](scripts/admin_setup.sql) một lần trong Supabase SQL Editor (thay `<password>`).
-2. Sao chép `.env.example` thành `.env` và điền giá trị. `JWT_SIGNING_KEY` phải trùng `Jwt:SigningKey` của backend đang chạy.
-3. Cài [uv](https://docs.astral.sh/uv/), rồi:
+1. Run [scripts/admin_setup.sql](scripts/admin_setup.sql) once in the Supabase SQL Editor (replace `<password>`).
+2. Copy `.env.example` to `.env` and fill it in. `JWT_SIGNING_KEY` must equal `Jwt:SigningKey` of the running backend.
+3. Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
 uv sync --extra dev
@@ -16,31 +16,31 @@ uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-Backend phải trỏ cùng database (`ConnectionStrings__DefaultConnection`), nếu không số liệu phiếu và tồn kho sẽ lệch nhau.
+The backend must use the same database (`ConnectionStrings__DefaultConnection`), otherwise order and stock figures will not match.
 
-## Dùng thử
+## Try it
 
 ```bash
-# Tải tài liệu (token Admin)
+# Upload a document (Admin token)
 curl -X POST http://localhost:8000/api/v1/ingestion/documents -H "Authorization: Bearer <token>" -F "file=@data/docs/<file>.md"
 
-# Hỏi đáp (SSE)
-curl -N -X POST http://localhost:8000/api/v1/chat -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"message":"Quy trình kiểm kê gồm những bước nào?"}'
+# Ask a question (SSE)
+curl -N -X POST http://localhost:8000/api/v1/chat -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"message":"What are the steps of a stock take?"}'
 ```
 
-## Kiểm thử và đánh giá
+## Tests and evaluation
 
 ```bash
 uv run pytest
 uv run ruff check .
-# Test tích hợp: đặt TEST_DATABASE_URL, các bảng trong schema ai_test bị tạo lại
+# Integration test: set TEST_DATABASE_URL; tables in the ai_test schema are re-created
 uv run pytest tests/test_integration.py
-# recall@6, cần eval/questions.jsonl (định dạng trong eval/run.py)
+# recall@6; needs eval/questions.jsonl (format in eval/run.py)
 uv run python -m eval.run
 ```
 
-## Lưu ý
+## Notes
 
-- Nội dung tài liệu và dữ liệu phiếu được gửi tới Anthropic và Voyage.
-- Giới hạn số câu hỏi mỗi phút được giữ trong bộ nhớ, chỉ đúng khi chạy một instance.
-- Chưa phân quyền theo kho: JWT chưa liên kết người dùng với kho (`allowed_warehouses`).
+- Document content and order data are sent to Anthropic and Voyage.
+- The per-minute question limit is kept in memory, so it only holds with one instance.
+- No per-warehouse permissions yet: the JWT does not link users to warehouses (`allowed_warehouses`).

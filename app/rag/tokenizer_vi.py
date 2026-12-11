@@ -1,4 +1,4 @@
-"""Tách từ cho BM25. Dùng cùng một hàm khi index và khi truy vấn."""
+"""Vietnamese tokenizer for BM25. Indexing and querying use the same function."""
 
 import re
 import unicodedata
@@ -6,7 +6,7 @@ from collections import Counter
 
 from pyvi import ViTokenizer
 
-# Một cụm chữ/số nối bằng - / . ; cụm có chữ số được coi là mã (phiếu, PO, lô, ngày, số)
+# A run joined by - / . ; runs containing digits are codes (order, PO, lot, date, number)
 _COMPOUND = re.compile(r"\w+(?:[-/.]\w+)*")
 _DIGIT = re.compile(r"\d")
 _ALNUM = re.compile(r"[^\W_]")

@@ -1,7 +1,7 @@
-"""Test với PostgreSQL + pgvector thật, trong schema ai_test. Voyage giả.
+"""Tests against a real PostgreSQL + pgvector, in the ai_test schema. Voyage is faked.
 
-Chạy: đặt TEST_DATABASE_URL (cùng dạng DATABASE_URL) rồi `pytest tests/test_integration.py`.
-Các bảng trong ai_test bị xoá và tạo lại mỗi lần chạy.
+Run: set TEST_DATABASE_URL (same form as DATABASE_URL), then
+`pytest tests/test_integration.py`. Tables in ai_test are dropped and re-created each run.
 """
 
 import math
@@ -22,7 +22,7 @@ from app.rag.retriever import Retriever, bm25_sql
 DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 SCHEMA = "ai_test"
 
-pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="chưa đặt TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not DATABASE_URL, reason="TEST_DATABASE_URL is not set")
 
 
 class FakeVoyage:
@@ -96,7 +96,7 @@ async def test_index_search_and_reindex(migrated):
         await indexer.index_document(counting)
         assert await count(f"SELECT count(*) FROM {SCHEMA}.chunks") == before
 
-        # Đối chiếu BM25 với tính tay cho term chỉ có ở một chunk
+        # Check BM25 against a hand calculation for a term found in only one chunk
         async with engine.connect() as conn:
             rows = (await conn.execute(text(bm25_sql(SCHEMA)), {"terms": ["kk-01"]})).all()
             stats = (

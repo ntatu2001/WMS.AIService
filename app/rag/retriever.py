@@ -1,4 +1,4 @@
-"""Hybrid retrieval: pgvector + BM25, gộp bằng RRF rồi rerank."""
+"""Hybrid retrieval: pgvector + BM25, merged with RRF, then reranked."""
 
 import asyncio
 import logging
@@ -127,6 +127,6 @@ class Retriever:
                 top_k=TOP_K,
             )
         except Exception:
-            logger.warning("Rerank lỗi, dùng thứ tự RRF", exc_info=True)
+            logger.warning("Rerank failed, using RRF order", exc_info=True)
             return candidates[:TOP_K]
         return [candidates[r.index] for r in result.results]

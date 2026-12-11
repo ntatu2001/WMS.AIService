@@ -1,4 +1,4 @@
-"""Hỏi đáp, trả về Server-Sent Events."""
+"""Question answering over Server-Sent Events."""
 
 import json
 import logging
@@ -32,12 +32,12 @@ class ChatRequest(BaseModel):
     @classmethod
     def _not_blank(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError("Câu hỏi không được để trống.")
+            raise ValueError("The question must not be empty.")
         return value.strip()
 
 
 class RateLimiter:
-    """Cửa sổ trượt 60 giây, trong bộ nhớ (đủ cho một instance)."""
+    """60-second sliding window kept in memory (enough for a single instance)."""
 
     def __init__(self, per_minute: int):
         self.per_minute = per_minute
@@ -59,11 +59,11 @@ def sse(event: str, data: dict) -> str:
 
 
 def build_messages(history: list[tuple[str, str]], message: str, now: datetime) -> list[dict]:
-    """Lượt cũ chỉ gửi phần chữ; ngày hôm nay ghép vào tin nhắn mới nhất."""
+    """Past turns send text only; today's date is attached to the newest message."""
     messages = [{"role": role, "content": content} for role, content in history if content.strip()]
     while messages and messages[0]["role"] != "user":
         messages.pop(0)
-    today = f"Hôm nay là {now:%Y-%m-%d} (giờ Việt Nam)."
+    today = f"Today is {now:%Y-%m-%d} (Vietnam time)."
     messages.append(
         {
             "role": "user",
@@ -76,7 +76,7 @@ def build_messages(history: list[tuple[str, str]], message: str, now: datetime) 
 async def _open_conversation(
     engine, schema: str, user_id: str, body: ChatRequest
 ) -> tuple[uuid.UUID, list[tuple[str, str]]]:
-    """Kiểm quyền sở hữu, nạp lịch sử và lưu câu hỏi."""
+    """Check ownership, load history and store the question."""
     async with engine.begin() as conn:
         if body.conversation_id is None:
             conversation_id = uuid.uuid4()
@@ -97,7 +97,7 @@ async def _open_conversation(
                 )
             ).scalar_one_or_none()
             if owner != user_id:
-                raise HTTPException(404, "Không tìm thấy hội thoại.")
+                raise HTTPException(404, "Conversation not found.")
             rows = await conn.execute(
                 text(
                     f"SELECT role, content FROM {schema}.messages WHERE conversation_id = :id "
@@ -142,7 +142,7 @@ async def _save_answer(
 async def chat(body: ChatRequest, request: Request, user: User = Depends(current_user)):
     state = request.app.state
     if not state.rate_limiter.allow(user.id):
-        raise HTTPException(429, "Bạn hỏi quá nhanh, vui lòng thử lại sau ít phút.")
+        raise HTTPException(429, "Too many questions, please try again in a moment.")
     schema = state.settings.db_schema
     conversation_id, history = await _open_conversation(state.engine, schema, user.id, body)
     messages = build_messages(history, body.message, datetime.now(VIETNAM))
@@ -173,8 +173,10 @@ async def chat(body: ChatRequest, request: Request, user: User = Depends(current
             )
             yield sse("done", {"messageId": message_id})
         except Exception:
-            logger.exception("Chat thất bại, hội thoại %s", conversation_id)
-            yield sse("error", {"code": "internal", "message": "Không trả lời được, hãy thử lại."})
+            logger.exception("Chat failed, conversation %s", conversation_id)
+            yield sse(
+                "error", {"code": "internal", "message": "Could not answer, please try again."}
+            )
 
     return StreamingResponse(
         events(),

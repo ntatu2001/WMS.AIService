@@ -1,4 +1,4 @@
-"""Alembic chỉ quản lý schema của AI service, không đụng tới bảng của backend."""
+"""Alembic manages only the AI service schema, never the backend tables."""
 
 import asyncio
 from logging.config import fileConfig
@@ -13,7 +13,7 @@ if context.config.config_file_name:
 
 
 def _run(connection, schema: str) -> None:
-    # Schema do quản trị viên tạo trước (scripts/admin_setup.sql)
+    # The schema is created beforehand by an administrator (scripts/admin_setup.sql)
     context.configure(connection=connection, version_table_schema=schema)
     with context.begin_transaction():
         context.run_migrations()

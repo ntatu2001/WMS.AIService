@@ -1,4 +1,4 @@
-"""Bảng tài liệu, chunk, hội thoại."""
+"""Document, chunk and conversation tables."""
 
 from alembic import op
 

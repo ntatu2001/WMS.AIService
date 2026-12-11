@@ -14,7 +14,7 @@ from .conftest import FakeAnthropic, reply, text_block, tool_use, user
 
 class FakeRetriever:
     async def retrieve(self, query):
-        return [Chunk(1, uuid4(), 0, "Quy trình", "Kiểm kê", "Bước một.\n\nBước hai.")]
+        return [Chunk(1, uuid4(), 0, "Process", "Stock take", "Step one.\n\nStep two.")]
 
 
 def graph_for(llm, settings, http=None):
@@ -25,7 +25,7 @@ def graph_for(llm, settings, http=None):
 
 async def run(graph, roles=("Staff",)):
     events, final = [], {}
-    state = initial_state([{"role": "user", "content": "hỏi"}], user(*roles))
+    state = initial_state([{"role": "user", "content": "ask"}], user(*roles))
     async for mode, chunk in graph.astream(state, stream_mode=["custom", "values"]):
         if mode == "custom":
             events.append(chunk)
@@ -48,7 +48,7 @@ def test_tool_schemas_forbid_extra_fields():
 async def test_role_is_checked_again_at_execution():
     ctx = ToolContext(user=user("Staff"), engine=None, retriever=None, http=None)
     output, is_error = await execute_tool("search_orders", {"kind": "receipt"}, ctx)
-    assert is_error and "quyền" in output
+    assert is_error and "permission" in output
 
 
 @pytest.mark.parametrize(
@@ -63,25 +63,25 @@ async def test_role_is_checked_again_at_execution():
 async def test_invalid_arguments_are_reported(name, arguments):
     ctx = ToolContext(user=user("Admin"), engine=None, retriever=None, http=None)
     output, is_error = await execute_tool(name, arguments, ctx)
-    assert is_error and "không hợp lệ" in output
+    assert is_error and "Invalid" in output
 
 
 async def test_tool_call_then_answer_with_citation(settings):
     citation = SimpleNamespace(
-        source="doc:x#0", title="Quy trình › Kiểm kê", cited_text="Bước một."
+        source="doc:x#0", title="Process › Stock take", cited_text="Step one."
     )
     llm = FakeAnthropic(
-        reply(tool_use("search_documents", {"query": "kiểm kê"}), stop_reason="tool_use"),
-        reply(text_block("Có hai bước."), citations=[citation]),
+        reply(tool_use("search_documents", {"query": "stock take"}), stop_reason="tool_use"),
+        reply(text_block("There are two steps."), citations=[citation]),
     )
     events, final = await run(graph_for(llm, settings))
 
     assert [e["event"] for e in events] == ["status", "delta", "citation"]
-    assert events[-1]["index"] == 1 and events[-1]["citedText"] == "Bước một."
+    assert events[-1]["index"] == 1 and events[-1]["citedText"] == "Step one."
     result = llm.requests[1]["messages"][-1]["content"][0]
     assert result["type"] == "tool_result" and result["is_error"] is False
     assert [b["type"] for b in result["content"]] == ["search_result"]
-    assert [p["text"] for p in result["content"][0]["content"]] == ["Bước một.", "Bước hai."]
+    assert [p["text"] for p in result["content"][0]["content"]] == ["Step one.", "Step two."]
     assert final["usage"] == {"input_tokens": 24, "output_tokens": 10}
     assert final["sources"][0]["source"] == "doc:x#0"
 
@@ -129,7 +129,7 @@ async def test_stock_tool_forwards_user_token_and_escapes_path():
 
     def handler(request: httpx.Request):
         seen.append((request.url.raw_path.decode(), request.headers["Authorization"]))
-        return httpx.Response(400, json={"message": "Không có lô"})
+        return httpx.Response(400, json={"message": "Lot not found"})
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="http://wms.test/WarehouseAPI/"

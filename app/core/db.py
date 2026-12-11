@@ -8,7 +8,7 @@ _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 def create_engine(settings: Settings) -> AsyncEngine:
     connect_args: dict = {
-        # pgvector nằm trong schema `extensions` trên Supabase
+        # pgvector lives in the `extensions` schema on Supabase
         "server_settings": {"search_path": f"{settings.db_schema},public,extensions"}
     }
     if make_url(settings.database_url).host not in _LOCAL_HOSTS:

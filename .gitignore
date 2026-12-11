@@ -222,7 +222,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Tài liệu nội bộ dùng để index và đánh giá
+# Internal documents used for indexing and evaluation
 data/
 
 # graphify output (rebuild with /graphify)

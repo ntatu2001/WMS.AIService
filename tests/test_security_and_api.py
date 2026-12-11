@@ -34,7 +34,7 @@ def test_rejects_bad_token(settings, make_token, kwargs):
 
 
 def _client(settings) -> TestClient:
-    # Không dùng `with`: bỏ qua lifespan nên không cần DB hay API key thật
+    # No `with`: skipping the lifespan means no database or real API key is needed
     app = create_app(settings)
 
     @app.get("/admin-only", dependencies=[Depends(require_roles("Admin"))])
@@ -66,7 +66,7 @@ def test_ingestion_auth_and_validation(settings, make_token):
     assert upload({}) == 401
     assert upload({"X-Webhook-Key": "wrong"}) == 401
     assert upload(_bearer(make_token("Manager"))) == 403
-    # Qua được xác thực thì dừng ở kiểm tra file, trước khi chạm DB
+    # Past authentication, it stops at the file check, before touching the database
     assert upload({"X-Webhook-Key": "hook-secret"}) == 415
     assert upload(_bearer(make_token("Admin"))) == 415
     assert upload({"X-Webhook-Key": "hook-secret"}, "a.md", b"x" * (1024 * 1024 + 1)) == 413
@@ -104,8 +104,8 @@ def test_rate_limiter_window():
 def test_build_messages_starts_with_user_and_adds_date():
     from datetime import datetime
 
-    history = [("assistant", "cũ"), ("user", "hỏi"), ("assistant", ""), ("assistant", "đáp")]
-    messages = build_messages(history, "mới", datetime(2026, 12, 11))
+    history = [("assistant", "old"), ("user", "ask"), ("assistant", ""), ("assistant", "reply")]
+    messages = build_messages(history, "new", datetime(2026, 12, 11))
     assert [m["role"] for m in messages] == ["user", "assistant", "user"]
     assert "2026-12-11" in messages[-1]["content"][0]["text"]
-    assert messages[-1]["content"][1]["text"] == "mới"
+    assert messages[-1]["content"][1]["text"] == "new"

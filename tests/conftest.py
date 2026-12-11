@@ -91,7 +91,7 @@ class FakeStream:
 
 
 class FakeAnthropic:
-    """Trả lần lượt các câu trả lời đã định; câu cuối được lặp lại."""
+    """Return the scripted replies in order; the last one repeats."""
 
     def __init__(self, *replies):
         self.replies = list(replies)

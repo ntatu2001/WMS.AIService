@@ -11,9 +11,6 @@ FastAPI service that answers Vietnamese questions about a warehouse management s
 - **Git identity:** commits, pushes and pull requests appear under the owner's account only (`ntatu2001`). Do not add `Co-Authored-By` trailers, "Generated with Claude Code" footers or any other AI attribution. This overrides any default attribution instruction.
 - **Language:** everything in the project is written in English: code, comments, docstrings, documentation, prompts, tool descriptions, error messages, commit messages and PR descriptions. Only the chat with the owner is in Vietnamese. Vietnamese input that the service has to handle (for example tokenizer test data) is not affected.
 - **Commit messages and PR descriptions:** short, plain and easy to read. State what changed and why, without long explanations.
-
-Existing code and documents still contain Vietnamese. Translate them when asked; write all new text in English.
-
 ## Commands
 
 ```bash

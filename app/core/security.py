@@ -7,7 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import Settings, get_settings
 
-# Tên claim đầy đủ mà .NET ghi cho ClaimTypes.Role
+# Full claim name .NET writes for ClaimTypes.Role
 ROLE_CLAIM = "http://schemas.microsoft.com/ws/2008/06/identity/claims/role"
 
 ADMIN = "Admin"
@@ -22,7 +22,7 @@ class User:
     id: str
     roles: frozenset[str]
     employee_id: str | None = None
-    # Chỉ dùng để chuyển tiếp sang backend; không ghi log hay lưu lại
+    # Only used to forward to the backend; never logged or stored
     token: str = field(default="", repr=False)
 
     def has_any_role(self, *roles: str) -> bool:
@@ -32,7 +32,7 @@ class User:
 def _unauthorized() -> HTTPException:
     return HTTPException(
         status.HTTP_401_UNAUTHORIZED,
-        "Token không hợp lệ hoặc đã hết hạn.",
+        "The token is invalid or has expired.",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -41,7 +41,7 @@ def decode_token(token: str, settings: Settings) -> User:
     try:
         claims = jwt.decode(
             token,
-            # Backend dùng chuỗi UTF-8 của SigningKey làm khoá, không base64-decode
+            # The backend uses the UTF-8 SigningKey string as the key, without base64 decoding
             settings.jwt_signing_key.encode("utf-8"),
             algorithms=["HS256"],
             issuer=settings.jwt_issuer,
@@ -75,7 +75,7 @@ def current_user(
 def require_roles(*roles: str):
     def dependency(user: User = Depends(current_user)) -> User:
         if not user.has_any_role(*roles):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Bạn không có quyền thực hiện.")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You do not have permission.")
         return user
 
     return dependency
@@ -86,7 +86,7 @@ async def admin_or_webhook(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     settings: Settings = Depends(get_settings),
 ) -> str:
-    """Trả về người tải lên: id của Admin, hoặc "webhook"."""
+    """Return the uploader: the Admin's id, or "webhook"."""
     key = request.headers.get("X-Webhook-Key")
     expected = settings.ingestion_webhook_key
     if key is not None and expected:
@@ -95,10 +95,10 @@ async def admin_or_webhook(
         raise _unauthorized()
     user = current_user(credentials, settings)
     if ADMIN not in user.roles:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Chỉ Admin được quản lý tài liệu.")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only Admin can manage documents.")
     return user.id
 
 
 def allowed_warehouses(user: User) -> list[str] | None:
-    """None = mọi kho. JWT và Employee hiện chưa liên kết người dùng với kho."""
+    """None = all warehouses. JWT and Employee do not link users to warehouses yet."""
     return None

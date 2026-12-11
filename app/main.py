@@ -23,7 +23,7 @@ async def _resume(indexer: Indexer) -> None:
     try:
         await indexer.resume_processing()
     except Exception:
-        logger.exception("Không chạy lại được tài liệu đang dở")
+        logger.exception("Could not resume unfinished documents")
 
 
 @asynccontextmanager
@@ -71,15 +71,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with request.app.state.engine.connect() as conn:
                 await conn.execute(text("SELECT 1"))
         except Exception as exc:
-            logger.warning("Health check: không kết nối được DB (%s)", type(exc).__name__)
-            raise HTTPException(503, "Không kết nối được cơ sở dữ liệu.") from exc
+            logger.warning("Health check: cannot connect to the database (%s)", type(exc).__name__)
+            raise HTTPException(503, "Cannot connect to the database.") from exc
         return {"status": "ok"}
 
     return app
 
 
 def __getattr__(name: str):
-    # `uvicorn app.main:app` vẫn dùng được, mà import module không đòi hỏi đủ biến môi trường
+    # `uvicorn app.main:app` still works, and importing the module needs no environment variables
     if name == "app":
         globals()["app"] = create_app()
         return globals()["app"]

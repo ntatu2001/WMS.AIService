@@ -1,4 +1,4 @@
-"""Tool cho Claude: tìm tài liệu, tra phiếu nhập/xuất (SQL chỉ đọc), tồn kho (API backend)."""
+"""Tools for Claude: documents, receipt/issue orders (read-only SQL), stock (backend API)."""
 
 import asyncio
 import json
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 MAX_ROWS = 50
 MAX_STATISTIC_ROWS = 200
 STATEMENT_TIMEOUT = "5s"
-# Backend trên gói miễn phí có thể đang ngủ đông
+# The backend on a free plan may be asleep
 API_TIMEOUT = httpx.Timeout(90.0, connect=30.0)
 
 Status = Literal["Pending", "Suspended", "InProgress", "Done", "Cancelled"]
@@ -31,7 +31,7 @@ Kind = Literal["receipt", "issue"]
 
 
 class ToolError(Exception):
-    """Lỗi có thông báo an toàn để đưa cho model."""
+    """Error whose message is safe to show the model."""
 
 
 @dataclass
@@ -42,7 +42,7 @@ class ToolContext:
     http: httpx.AsyncClient
 
 
-# ---------- Tham số ----------
+# ---------- Arguments ----------
 
 
 class _Args(BaseModel):
@@ -50,22 +50,22 @@ class _Args(BaseModel):
 
 
 class SearchDocumentsArgs(_Args):
-    query: str = Field(min_length=1, max_length=500, description="Câu truy vấn tiếng Việt")
+    query: str = Field(min_length=1, max_length=500, description="Search query")
 
 
 class _OrderFilters(_Args):
-    kind: Kind = Field(description="receipt = phiếu nhập kho, issue = phiếu xuất kho")
-    order_id: str | None = Field(None, description="Mã phiếu (khớp một phần)")
-    purchase_order: str | None = Field(None, description="Số PO")
-    lot_number: str | None = Field(None, description="Số lô")
+    kind: Kind = Field(description="receipt = goods receipt order, issue = goods issue order")
+    order_id: str | None = Field(None, description="Order ID (partial match)")
+    purchase_order: str | None = Field(None, description="PO number")
+    lot_number: str | None = Field(None, description="Lot number")
     partner: str | None = Field(
-        None, description="Nhà cung cấp (phiếu nhập) hoặc khách hàng (phiếu xuất): tên hoặc mã"
+        None, description="Supplier (receipts) or customer (issues): name or ID"
     )
-    material: str | None = Field(None, description="Tên hoặc mã hàng")
-    warehouse: str | None = Field(None, description="Tên hoặc mã kho")
+    material: str | None = Field(None, description="Material name or ID")
+    warehouse: str | None = Field(None, description="Warehouse name or ID")
     status: Status | None = None
-    from_date: date | None = Field(None, description="Từ ngày (YYYY-MM-DD)")
-    to_date: date | None = Field(None, description="Đến ngày, tính cả ngày này (YYYY-MM-DD)")
+    from_date: date | None = Field(None, description="From date (YYYY-MM-DD)")
+    to_date: date | None = Field(None, description="To date, inclusive (YYYY-MM-DD)")
 
 
 class SearchOrdersArgs(_OrderFilters):
@@ -78,19 +78,19 @@ class OrderStatisticsArgs(_OrderFilters):
 
 class OrderDetailArgs(_Args):
     kind: Kind
-    order_id: str = Field(min_length=1, description="Mã phiếu chính xác")
+    order_id: str = Field(min_length=1, description="Exact order ID")
 
 
 class FindMaterialArgs(_Args):
-    name: str = Field(min_length=1, description="Một phần tên hoặc mã hàng")
+    name: str = Field(min_length=1, description="Part of the material name or ID")
 
 
 class MaterialStockArgs(_Args):
-    material_id: str = Field(min_length=1, max_length=100, description="Mã hàng")
+    material_id: str = Field(min_length=1, max_length=100, description="Material ID")
 
 
 class LotStockArgs(_Args):
-    lot_number: str = Field(min_length=1, max_length=100, description="Số lô")
+    lot_number: str = Field(min_length=1, max_length=100, description="Lot number")
 
 
 # ---------- SQL ----------
@@ -134,13 +134,13 @@ SPECS: dict[str, _OrderSpec] = {
     ),
 }
 
-# Đơn vị tính nằm trong MaterialProperties
+# Units are stored in MaterialProperties
 _UNITS = (
     '(SELECT "MaterialId", max(NULLIF(trim("PropertyValue"), \'None\')) AS unit '
     'FROM "MaterialProperties" WHERE "PropertyName" = \'Unit\' GROUP BY "MaterialId")'
 )
 
-# Cột nhóm của order_statistics: chỉ lấy từ danh sách cố định này
+# Grouping columns of order_statistics: only taken from this fixed list
 GROUP_COLUMNS = {
     "material": None,
     "partner": "p.{partner_name}",
@@ -165,7 +165,7 @@ def _joins(spec: _OrderSpec) -> str:
 def build_filters(
     args: _OrderFilters, warehouses: list[str] | None
 ) -> tuple[list[str], list[str], dict[str, Any]]:
-    """Trả về (điều kiện trên phiếu, điều kiện trên dòng phiếu `e`, tham số)."""
+    """Return (conditions on orders, conditions on order lines `e`, parameters)."""
     spec = SPECS[args.kind]
     order_where: list[str] = []
     entry_where: list[str] = []
@@ -294,9 +294,9 @@ async def get_order_detail(ctx: ToolContext, args: OrderDetailArgs) -> dict:
     header, entries = await _query(
         ctx, (header_sql, params), (entries_sql, {"order_id": args.order_id})
     )
-    # Không trả dòng hàng nếu phiếu không tồn tại hoặc ngoài kho được phép
+    # Return no lines if the order does not exist or is outside the allowed warehouses
     if not header:
-        raise ToolError(f"Không tìm thấy phiếu {args.order_id}.")
+        raise ToolError(f"Order {args.order_id} not found.")
     page = _page(entries, MAX_STATISTIC_ROWS)
     return {"order": header[0], "entries": page["rows"], "truncated": page["truncated"]}
 
@@ -311,7 +311,7 @@ async def order_statistics(ctx: ToolContext, args: OrderStatisticsArgs) -> dict:
         column = group.format(**spec.__dict__)
         group_select = f"{column} AS {args.group_by}, "
         group_by = f"{column}, {group_by}"
-    # Luôn nhóm kèm mặt hàng vì đơn vị tính khác nhau không cộng được
+    # Always group by material too: quantities in different units cannot be added
     sql = (
         f'SELECT {group_select}e."MaterialId" AS material_id, '
         'COALESCE(m."MaterialName", e."MaterialName") AS material_name, u.unit, '
@@ -323,7 +323,7 @@ async def order_statistics(ctx: ToolContext, args: OrderStatisticsArgs) -> dict:
         f"{_where(order_where + entry_where)}"
         f"GROUP BY {group_by} ORDER BY total_quantity DESC LIMIT :limit"
     )
-    # Số phiếu phải đếm riêng: cộng order_count theo mặt hàng sẽ đếm trùng phiếu nhiều mặt hàng
+    # Count orders separately: summing per-material order_count counts an order several times
     key_select = f"{column} AS {args.group_by}, " if group else ""
     key_group = f"GROUP BY {column} ORDER BY {column} " if group else ""
     totals_sql = (
@@ -333,7 +333,7 @@ async def order_statistics(ctx: ToolContext, args: OrderStatisticsArgs) -> dict:
     )
     params = {**params, "limit": MAX_STATISTIC_ROWS + 1}
     rows, totals = await _query(ctx, (sql, params), (totals_sql, params))
-    meaning = "số lượng nhập" if args.kind == "receipt" else "số lượng yêu cầu xuất"
+    meaning = "received quantity" if args.kind == "receipt" else "requested issue quantity"
     return {
         "total_quantity_means": meaning,
         "order_totals": totals[:MAX_STATISTIC_ROWS],
@@ -352,7 +352,7 @@ async def find_material(ctx: ToolContext, args: FindMaterialArgs) -> dict:
     return _page(rows, 20)
 
 
-# ---------- API tồn kho ----------
+# ---------- Stock API ----------
 
 
 async def _api_get(ctx: ToolContext, path: str) -> Any:
@@ -361,10 +361,11 @@ async def _api_get(ctx: ToolContext, path: str) -> Any:
             path, headers={"Authorization": f"Bearer {ctx.user.token}"}, timeout=API_TIMEOUT
         )
     except httpx.HTTPError as exc:
-        raise ToolError("Không kết nối được tới hệ thống kho.") from exc
+        raise ToolError("Cannot connect to the warehouse system.") from exc
     if response.is_error:
         raise ToolError(
-            f"Hệ thống kho trả lỗi {response.status_code}: {response.text[:300] or 'không rõ'}"
+            f"The warehouse system returned error {response.status_code}: "
+            f"{response.text[:300] or 'unknown'}"
         )
     try:
         return response.json()
@@ -380,7 +381,7 @@ def _cap(data: Any) -> dict:
 
 def _segment(value: str) -> str:
     if value in (".", ".."):
-        raise ToolError("Mã không hợp lệ.")
+        raise ToolError("Invalid ID.")
     return quote(value, safe="")
 
 
@@ -398,14 +399,14 @@ async def get_lot_stock(ctx: ToolContext, args: LotStockArgs) -> dict:
     return {"quantity": quantity, "sublots": _cap(sublots)}
 
 
-# ---------- Tài liệu ----------
+# ---------- Documents ----------
 
 
 async def search_documents(ctx: ToolContext, args: SearchDocumentsArgs) -> list[dict]:
     chunks = await ctx.retriever.retrieve(args.query)
     if not chunks:
-        return [{"type": "text", "text": "Không tìm thấy đoạn tài liệu nào phù hợp."}]
-    # tool_result có search_result thì mọi block phải là search_result, cùng bật citations
+        return [{"type": "text", "text": "No matching document passage was found."}]
+    # A tool_result with search_result may hold only search_result blocks, all with citations
     return [
         {
             "type": "search_result",
@@ -418,7 +419,7 @@ async def search_documents(ctx: ToolContext, args: SearchDocumentsArgs) -> list[
     ]
 
 
-# ---------- Danh mục ----------
+# ---------- Registry ----------
 
 
 @dataclass(frozen=True)
@@ -427,7 +428,7 @@ class Tool:
     description: str
     args: type[_Args]
     handler: Callable[[ToolContext, Any], Awaitable[Any]]
-    roles: tuple[str, ...] | None = None  # None = mọi người dùng đã đăng nhập
+    roles: tuple[str, ...] | None = None  # None = any signed-in user
 
 
 _PRIVILEGED = (MANAGER, ADMIN)
@@ -437,51 +438,52 @@ TOOLS: dict[str, Tool] = {
     for tool in (
         Tool(
             "search_documents",
-            "Tìm trong tài liệu nội bộ (quy trình, quy định, hướng dẫn kho). "
-            "Dùng cho mọi câu hỏi về cách làm, quy định.",
+            "Search internal documents (processes, rules, warehouse guides). "
+            "Use for every question about how to do something or about rules.",
             SearchDocumentsArgs,
             search_documents,
         ),
         Tool(
             "search_orders",
-            "Liệt kê phiếu nhập hoặc phiếu xuất kho theo bộ lọc, mới nhất trước.",
+            "List receipt or issue orders matching the filters, newest first.",
             SearchOrdersArgs,
             search_orders,
             _PRIVILEGED,
         ),
         Tool(
             "get_order_detail",
-            "Xem chi tiết một phiếu: các dòng hàng, số lượng, PO, lô.",
+            "Show one order in detail: lines, quantities, PO, lots.",
             OrderDetailArgs,
             get_order_detail,
             _PRIVILEGED,
         ),
         Tool(
             "order_statistics",
-            "Tổng hợp số phiếu và số lượng nhập/xuất theo nhóm. `order_totals` là số phiếu của "
-            "mỗi nhóm (dùng khi hỏi có bao nhiêu phiếu); `rows` là số lượng tách theo mặt hàng, "
-            "không cộng order_count của các dòng này lại.",
+            "Summarize order counts and received/issued quantities by group. `order_totals` is "
+            "the number of orders per group (use it for how-many-orders questions); `rows` holds "
+            "quantities per material, so do not add up the order_count of those rows.",
             OrderStatisticsArgs,
             order_statistics,
             _PRIVILEGED,
         ),
         Tool(
             "find_material",
-            "Tìm mã hàng từ tên. Gọi trước get_stock_by_material khi chỉ biết tên.",
+            "Find material IDs by name. Call before get_stock_by_material "
+            "if only the name is known.",
             FindMaterialArgs,
             find_material,
             _PRIVILEGED,
         ),
         Tool(
             "get_stock_by_material",
-            "Tồn kho hiện tại theo lô của một mã hàng.",
+            "Current stock of one material, by lot.",
             MaterialStockArgs,
             get_stock_by_material,
             _PRIVILEGED,
         ),
         Tool(
             "get_lot_stock",
-            "Số lượng tồn và vị trí lưu trữ của một lô.",
+            "Stock quantity and storage locations of one lot.",
             LotStockArgs,
             get_lot_stock,
             _PRIVILEGED,
@@ -503,25 +505,25 @@ def tools_for(user: User) -> list[dict]:
 
 
 async def execute_tool(name: str, raw_input: Any, ctx: ToolContext) -> tuple[Any, bool]:
-    """Trả về (nội dung tool_result, is_error)."""
+    """Return (tool_result content, is_error)."""
     tool = TOOLS.get(name)
     if tool is None or not _allowed(tool, ctx.user):
-        return "Không có quyền dùng công cụ này.", True
+        return "You do not have permission to use this tool.", True
     try:
         args = tool.args.model_validate(raw_input)
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors(include_url=False)
         )
-        return f"Tham số không hợp lệ: {problems}", True
+        return f"Invalid arguments: {problems}", True
     try:
         result = await tool.handler(ctx, args)
     except ToolError as exc:
         return str(exc), True
     except Exception:
-        # Không ghi input/token vào log
-        logger.exception("Tool %s lỗi", name)
-        return "Công cụ gặp lỗi khi truy xuất dữ liệu.", True
+        # Do not log the input or token
+        logger.exception("Tool %s failed", name)
+        return "The tool failed while reading data.", True
     if name == "search_documents":
         return result, False
     return json.dumps(result, ensure_ascii=False, default=str), False
