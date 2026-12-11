@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-FastAPI service that answers Vietnamese questions about a warehouse management system from three sources: internal documents (hybrid RAG), receipt/issue orders (read-only SQL on the backend's database) and stock (HTTP calls to the backend API). The backend (`WMS.Backend.Practice`, .NET) and the chat UI (`WMS-Web-App`, React) are separate sibling repositories. `WMS-AIService-Build-Guide.md` is the spec; `README.md` has setup steps and curl examples.
+FastAPI service that answers Vietnamese questions about a warehouse management system from three sources: internal documents (hybrid RAG), orders and warehouse data (read-only SQL on the backend's database) and single lots or locations (HTTP calls to the backend API). The backend (`WMS.Backend.Practice`, .NET) and the chat UI (`WMS-Web-App`, React) are separate sibling repositories. `WMS-AIService-Build-Guide.md` is the spec; `README.md` has setup steps and curl examples.
 
 ## Working rules
 
@@ -54,7 +54,14 @@ PostgreSQL is a Supabase instance that the backend also uses. The backend owns `
 - `agent/prompts.py` `SYSTEM_PROMPT` contains no date or other per-request text for the same reason. Today's date (UTC+7) is added to the latest user message in `api/v1/chat.py`.
 - `search_documents` returns `search_result` blocks with citations enabled; a `tool_result` containing one may contain nothing else.
 
-**Tools** (`rag/tools.py`): each is a `Tool` entry with a Pydantic args model (`extra="forbid"`) and allowed roles. Roles are applied twice, when listing tools for the model and again in `execute_tool`. `search_documents` is open to any authenticated user; everything touching orders or stock is Manager/Admin. Model-supplied values only ever become bound parameters; identifiers and grouping columns come from the fixed `SPECS` / `GROUP_COLUMNS`. Queries run in a read-only transaction with a statement timeout. Raise `ToolError` for messages safe to show the model.
+**Tools** (`rag/tools.py` for documents, orders and the registry, `rag/warehouse_tools.py` for warehouses, locations, lots, movements and stock takes, `rag/tool_base.py` for shared parts): each is a `Tool` entry with a Pydantic args model (`extra="forbid"`) and allowed roles. Roles are applied twice, when listing tools for the model and again in `execute_tool`. `search_documents` is open to any authenticated user; everything touching orders or stock is Manager/Admin. Model-supplied values only ever become bound parameters; identifiers and grouping columns come from the fixed `SPECS` / `GROUP_COLUMNS`. Queries run in a read-only transaction with a statement timeout. Raise `ToolError` for messages safe to show the model.
+
+A new tool also needs a status label in `WMS-Web-App` (`MessageList.jsx`, `vi.js`, `en.js`). `docs/AI_Chatbot_Question_Catalog.md` lists the questions the tools must answer. `tests/test_warehouse_sql.py` runs their SQL in `ai_test` when `TEST_DATABASE_URL` is set.
+
+Data facts the warehouse tools depend on:
+- The backend stores issued quantities in `InventoryLogs` as negative numbers; the SQL accepts either sign.
+- A location is full at 95 % of its volume (the backend's rule). Used volume is quantity / `PacketSize` * `VolumePacket`.
+- The movement report compares the log with current sub-lot stock and returns `reconciled`.
 
 Data facts the order tools depend on:
 - Some orders have no entry lines, so order counts use `LEFT JOIN` and are computed separately (`order_totals`) from the per-material quantity rows.

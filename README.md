@@ -1,12 +1,12 @@
 # WMS.AIService
 
-A question answering service for the warehouse management system (WMS). It covers internal documents (hybrid RAG: pgvector + BM25 + rerank), receipt and issue orders (read-only SQL) and stock (`WMS.Backend.Practice` API), and replies in the user's language.
+A question answering service for the warehouse management system (WMS). It covers internal documents (hybrid RAG: pgvector + BM25 + rerank), receipt and issue orders, warehouses, locations, lots, stock movements and stock takes (read-only SQL and the `WMS.Backend.Practice` API), and replies in the user's language.
 
 Spec: [WMS-AIService-Build-Guide.md](WMS-AIService-Build-Guide.md). One difference: the database is on Supabase instead of Docker, because the backups in `DB_Backups` are SQL Server files and cannot be restored into PostgreSQL.
 
 ## Setup
 
-1. Run [scripts/admin_setup.sql](scripts/admin_setup.sql) once in the Supabase SQL Editor (replace `<password>`).
+1. Run [scripts/admin_setup.sql](scripts/admin_setup.sql) once in the Supabase SQL Editor (replace `<password>`). A database set up before the warehouse tools also needs [scripts/grant_warehouse_tables.sql](scripts/grant_warehouse_tables.sql).
 2. Copy `.env.example` to `.env` and fill it in. `JWT_SIGNING_KEY` must equal `Jwt:SigningKey` of the running backend.
 3. Install [uv](https://docs.astral.sh/uv/), then:
 

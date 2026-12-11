@@ -3,57 +3,47 @@
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
-from urllib.parse import quote
 
-import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from pydantic import Field, ValidationError, field_validator
 
-from app.core.security import ADMIN, MANAGER, User, allowed_warehouses
+from app.core.security import User, allowed_warehouses
 from app.rag.parser import split_paragraphs
-from app.rag.retriever import Retriever
+from app.rag.tool_base import (
+    MAX_ROWS,
+    MAX_STATISTIC_ROWS,
+    PRIVILEGED,
+    UNITS,
+    Args,
+    Tool,
+    ToolContext,
+    ToolError,
+    api_get,
+    cap,
+    like,
+    page,
+    query,
+    segment,
+    where,
+)
+from app.rag.warehouse_tools import WAREHOUSE_TOOLS
 
 logger = logging.getLogger(__name__)
-
-MAX_ROWS = 50
-MAX_STATISTIC_ROWS = 200
-STATEMENT_TIMEOUT = "5s"
-# The backend on a free plan may be asleep
-API_TIMEOUT = httpx.Timeout(90.0, connect=30.0)
 
 Status = Literal["Pending", "Suspended", "InProgress", "Done", "Cancelled"]
 Kind = Literal["receipt", "issue"]
 
 
-class ToolError(Exception):
-    """Error whose message is safe to show the model."""
-
-
-@dataclass
-class ToolContext:
-    user: User
-    engine: AsyncEngine
-    retriever: Retriever
-    http: httpx.AsyncClient
-
-
 # ---------- Arguments ----------
 
 
-class _Args(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-
-class SearchDocumentsArgs(_Args):
+class SearchDocumentsArgs(Args):
     query: str = Field(min_length=1, max_length=500, description="Search query")
 
 
-class _OrderFilters(_Args):
+class _OrderFilters(Args):
     kind: Kind = Field(description="receipt = goods receipt order, issue = goods issue order")
     order_id: str | None = Field(None, description="Order ID (partial match)")
     purchase_order: str | None = Field(None, description="PO number")
@@ -63,9 +53,14 @@ class _OrderFilters(_Args):
     )
     material: str | None = Field(None, description="Material name or ID")
     warehouse: str | None = Field(None, description="Warehouse name or ID")
-    status: Status | None = None
+    status: list[Status] | None = Field(None, description="One or more statuses")
     from_date: date | None = Field(None, description="From date (YYYY-MM-DD)")
     to_date: date | None = Field(None, description="To date, inclusive (YYYY-MM-DD)")
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _one_status(cls, value):
+        return [value] if isinstance(value, str) else value
 
 
 class SearchOrdersArgs(_OrderFilters):
@@ -76,20 +71,20 @@ class OrderStatisticsArgs(_OrderFilters):
     group_by: Literal["material", "partner", "warehouse", "month", "status"]
 
 
-class OrderDetailArgs(_Args):
+class OrderDetailArgs(Args):
     kind: Kind
     order_id: str = Field(min_length=1, description="Exact order ID")
 
 
-class FindMaterialArgs(_Args):
+class FindMaterialArgs(Args):
     name: str = Field(min_length=1, description="Part of the material name or ID")
 
 
-class MaterialStockArgs(_Args):
+class MaterialStockArgs(Args):
     material_id: str = Field(min_length=1, max_length=100, description="Material ID")
 
 
-class LotStockArgs(_Args):
+class LotStockArgs(Args):
     lot_number: str = Field(min_length=1, max_length=100, description="Lot number")
 
 
@@ -134,12 +129,6 @@ SPECS: dict[str, _OrderSpec] = {
     ),
 }
 
-# Units are stored in MaterialProperties
-_UNITS = (
-    '(SELECT "MaterialId", max(NULLIF(trim("PropertyValue"), \'None\')) AS unit '
-    'FROM "MaterialProperties" WHERE "PropertyName" = \'Unit\' GROUP BY "MaterialId")'
-)
-
 # Grouping columns of order_statistics: only taken from this fixed list
 GROUP_COLUMNS = {
     "material": None,
@@ -148,11 +137,6 @@ GROUP_COLUMNS = {
     "month": "to_char(o.{date}, 'YYYY-MM')",
     "status": "o.{status}",
 }
-
-
-def like(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
 
 
 def _joins(spec: _OrderSpec) -> str:
@@ -185,8 +169,8 @@ def build_filters(
         )
         params["warehouse"] = like(args.warehouse)
     if args.status:
-        order_where.append(f"o.{spec.status} = :status")
-        params["status"] = args.status
+        order_where.append(f"o.{spec.status} = ANY(CAST(:status AS text[]))")
+        params["status"] = list(args.status)
     if args.from_date:
         order_where.append(f"o.{spec.date} >= :from_date")
         params["from_date"] = datetime.combine(args.from_date, datetime.min.time())
@@ -219,25 +203,6 @@ def build_filters(
     return order_where, entry_where, params
 
 
-def _where(conditions: list[str]) -> str:
-    return f"WHERE {' AND '.join(conditions)} " if conditions else ""
-
-
-async def _query(ctx: ToolContext, *statements: tuple[str, dict]) -> list[list[dict]]:
-    async with ctx.engine.begin() as conn:
-        await conn.execute(text("SET TRANSACTION READ ONLY"))
-        await conn.execute(text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
-        results = []
-        for sql, params in statements:
-            rows = await conn.execute(text(sql), params)
-            results.append([dict(row._mapping) for row in rows])
-        return results
-
-
-def _page(rows: list, limit: int) -> dict:
-    return {"rows": rows[:limit], "truncated": len(rows) > limit}
-
-
 def _order_header(spec: _OrderSpec) -> str:
     return (
         f"SELECT o.{spec.id} AS order_id, o.{spec.date} AS order_date, o.{spec.status} AS status, "
@@ -257,11 +222,11 @@ async def search_orders(ctx: ToolContext, args: SearchOrdersArgs) -> dict:
             f"AND {' AND '.join(entry_where)})"
         )
     sql = (
-        f"{_order_header(spec)}{_where(order_where)}"
+        f"{_order_header(spec)}{where(order_where)}"
         f"ORDER BY o.{spec.date} DESC, o.{spec.id} LIMIT :limit"
     )
-    [rows] = await _query(ctx, (sql, {**params, "limit": args.limit + 1}))
-    return _page(rows, args.limit)
+    [rows] = await query(ctx, (sql, {**params, "limit": args.limit + 1}))
+    return page(rows, args.limit)
 
 
 async def get_order_detail(ctx: ToolContext, args: OrderDetailArgs) -> dict:
@@ -271,7 +236,7 @@ async def get_order_detail(ctx: ToolContext, args: OrderDetailArgs) -> dict:
     if (warehouses := allowed_warehouses(ctx.user)) is not None:
         conditions.append('o."WarehouseId" = ANY(CAST(:allowed AS text[]))')
         params["allowed"] = warehouses
-    header_sql = f"{_order_header(spec)}{_where(conditions)}"
+    header_sql = f"{_order_header(spec)}{where(conditions)}"
 
     if args.kind == "receipt":
         entry_id = '"InventoryReceiptEntryId"'
@@ -288,17 +253,17 @@ async def get_order_detail(ctx: ToolContext, args: OrderDetailArgs) -> dict:
         f'e."Note" AS note, {lot_columns} '
         f"FROM {spec.entries} e {lot_join}"
         'LEFT JOIN "Materials" m ON m."MaterialId" = e."MaterialId" '
-        f'LEFT JOIN {_UNITS} u ON u."MaterialId" = e."MaterialId" '
+        f'LEFT JOIN {UNITS} u ON u."MaterialId" = e."MaterialId" '
         f"WHERE e.{spec.id} = :order_id ORDER BY e.{entry_id} LIMIT {MAX_STATISTIC_ROWS + 1}"
     )
-    header, entries = await _query(
+    header, entries = await query(
         ctx, (header_sql, params), (entries_sql, {"order_id": args.order_id})
     )
     # Return no lines if the order does not exist or is outside the allowed warehouses
     if not header:
         raise ToolError(f"Order {args.order_id} not found.")
-    page = _page(entries, MAX_STATISTIC_ROWS)
-    return {"order": header[0], "entries": page["rows"], "truncated": page["truncated"]}
+    lines = page(entries, MAX_STATISTIC_ROWS)
+    return {"order": header[0], "entries": lines["rows"], "truncated": lines["truncated"]}
 
 
 async def order_statistics(ctx: ToolContext, args: OrderStatisticsArgs) -> dict:
@@ -319,8 +284,8 @@ async def order_statistics(ctx: ToolContext, args: OrderStatisticsArgs) -> dict:
         f"FROM {spec.orders} o JOIN {spec.entries} e ON e.{spec.id} = o.{spec.id} "
         f"{_joins(spec)}"
         'LEFT JOIN "Materials" m ON m."MaterialId" = e."MaterialId" '
-        f'LEFT JOIN {_UNITS} u ON u."MaterialId" = e."MaterialId" '
-        f"{_where(order_where + entry_where)}"
+        f'LEFT JOIN {UNITS} u ON u."MaterialId" = e."MaterialId" '
+        f"{where(order_where + entry_where)}"
         f"GROUP BY {group_by} ORDER BY total_quantity DESC LIMIT :limit"
     )
     # Count orders separately: summing per-material order_count counts an order several times
@@ -329,74 +294,44 @@ async def order_statistics(ctx: ToolContext, args: OrderStatisticsArgs) -> dict:
     totals_sql = (
         f"SELECT {key_select}count(DISTINCT o.{spec.id}) AS order_count "
         f"FROM {spec.orders} o LEFT JOIN {spec.entries} e ON e.{spec.id} = o.{spec.id} "
-        f"{_joins(spec)}{_where(order_where + entry_where)}{key_group}LIMIT :limit"
+        f"{_joins(spec)}{where(order_where + entry_where)}{key_group}LIMIT :limit"
     )
     params = {**params, "limit": MAX_STATISTIC_ROWS + 1}
-    rows, totals = await _query(ctx, (sql, params), (totals_sql, params))
+    rows, totals = await query(ctx, (sql, params), (totals_sql, params))
     meaning = "received quantity" if args.kind == "receipt" else "requested issue quantity"
     return {
         "total_quantity_means": meaning,
         "order_totals": totals[:MAX_STATISTIC_ROWS],
-        **_page(rows, MAX_STATISTIC_ROWS),
+        **page(rows, MAX_STATISTIC_ROWS),
     }
 
 
 async def find_material(ctx: ToolContext, args: FindMaterialArgs) -> dict:
     sql = (
         'SELECT m."MaterialId" AS material_id, m."MaterialName" AS material_name, u.unit '
-        f'FROM "Materials" m LEFT JOIN {_UNITS} u ON u."MaterialId" = m."MaterialId" '
+        f'FROM "Materials" m LEFT JOIN {UNITS} u ON u."MaterialId" = m."MaterialId" '
         'WHERE m."MaterialName" ILIKE :name OR m."MaterialId" ILIKE :name '
         'ORDER BY m."MaterialName" LIMIT 21'
     )
-    [rows] = await _query(ctx, (sql, {"name": like(args.name)}))
-    return _page(rows, 20)
+    [rows] = await query(ctx, (sql, {"name": like(args.name)}))
+    return page(rows, 20)
 
 
 # ---------- Stock API ----------
 
 
-async def _api_get(ctx: ToolContext, path: str) -> Any:
-    try:
-        response = await ctx.http.get(
-            path, headers={"Authorization": f"Bearer {ctx.user.token}"}, timeout=API_TIMEOUT
-        )
-    except httpx.HTTPError as exc:
-        raise ToolError("Cannot connect to the warehouse system.") from exc
-    if response.is_error:
-        raise ToolError(
-            f"The warehouse system returned error {response.status_code}: "
-            f"{response.text[:300] or 'unknown'}"
-        )
-    try:
-        return response.json()
-    except ValueError:
-        return response.text
-
-
-def _cap(data: Any) -> dict:
-    if isinstance(data, list):
-        return _page(data, MAX_ROWS)
-    return {"data": data}
-
-
-def _segment(value: str) -> str:
-    if value in (".", ".."):
-        raise ToolError("Invalid ID.")
-    return quote(value, safe="")
-
-
 async def get_stock_by_material(ctx: ToolContext, args: MaterialStockArgs) -> dict:
-    path = f"MaterialLot/GetMaterialLotsByMaterialId/{_segment(args.material_id)}"
-    return _cap(await _api_get(ctx, path))
+    path = f"MaterialLot/GetMaterialLotsByMaterialId/{segment(args.material_id)}"
+    return cap(await api_get(ctx, path))
 
 
 async def get_lot_stock(ctx: ToolContext, args: LotStockArgs) -> dict:
-    lot = _segment(args.lot_number)
+    lot = segment(args.lot_number)
     quantity, sublots = await asyncio.gather(
-        _api_get(ctx, f"MaterialLot/GetQuantityByMaterialLotId/{lot}"),
-        _api_get(ctx, f"MaterialSubLot/GetMaterialSubLotsByLotNumber/{lot}"),
+        api_get(ctx, f"MaterialLot/GetQuantityByMaterialLotId/{lot}"),
+        api_get(ctx, f"MaterialSubLot/GetMaterialSubLotsByLotNumber/{lot}"),
     )
-    return {"quantity": quantity, "sublots": _cap(sublots)}
+    return {"quantity": quantity, "sublots": cap(sublots)}
 
 
 # ---------- Documents ----------
@@ -422,17 +357,6 @@ async def search_documents(ctx: ToolContext, args: SearchDocumentsArgs) -> list[
 # ---------- Registry ----------
 
 
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    description: str
-    args: type[_Args]
-    handler: Callable[[ToolContext, Any], Awaitable[Any]]
-    roles: tuple[str, ...] | None = None  # None = any signed-in user
-
-
-_PRIVILEGED = (MANAGER, ADMIN)
-
 TOOLS: dict[str, Tool] = {
     tool.name: tool
     for tool in (
@@ -448,14 +372,14 @@ TOOLS: dict[str, Tool] = {
             "List receipt or issue orders matching the filters, newest first.",
             SearchOrdersArgs,
             search_orders,
-            _PRIVILEGED,
+            PRIVILEGED,
         ),
         Tool(
             "get_order_detail",
             "Show one order in detail: lines, quantities, PO, lots.",
             OrderDetailArgs,
             get_order_detail,
-            _PRIVILEGED,
+            PRIVILEGED,
         ),
         Tool(
             "order_statistics",
@@ -464,7 +388,7 @@ TOOLS: dict[str, Tool] = {
             "quantities per material, so do not add up the order_count of those rows.",
             OrderStatisticsArgs,
             order_statistics,
-            _PRIVILEGED,
+            PRIVILEGED,
         ),
         Tool(
             "find_material",
@@ -472,22 +396,23 @@ TOOLS: dict[str, Tool] = {
             "if only the name is known.",
             FindMaterialArgs,
             find_material,
-            _PRIVILEGED,
+            PRIVILEGED,
         ),
         Tool(
             "get_stock_by_material",
             "Current stock of one material, by lot.",
             MaterialStockArgs,
             get_stock_by_material,
-            _PRIVILEGED,
+            PRIVILEGED,
         ),
         Tool(
             "get_lot_stock",
             "Stock quantity and storage locations of one lot.",
             LotStockArgs,
             get_lot_stock,
-            _PRIVILEGED,
+            PRIVILEGED,
         ),
+        *WAREHOUSE_TOOLS,
     )
 }
 
