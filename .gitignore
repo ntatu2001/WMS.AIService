@@ -224,3 +224,6 @@ __marimo__/
 
 # Tài liệu nội bộ dùng để index và đánh giá
 data/
+
+# graphify output (rebuild with /graphify)
+graphify-out/
