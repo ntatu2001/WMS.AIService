@@ -28,6 +28,7 @@ from app.rag.tool_base import (
     segment,
     where,
 )
+from app.rag.ui_tools import UI_TOOLS
 from app.rag.warehouse_tools import WAREHOUSE_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -413,6 +414,7 @@ TOOLS: dict[str, Tool] = {
             PRIVILEGED,
         ),
         *WAREHOUSE_TOOLS,
+        *UI_TOOLS,
     )
 }
 

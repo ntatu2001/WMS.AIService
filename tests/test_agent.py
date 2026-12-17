@@ -35,9 +35,9 @@ async def run(graph, roles=("Staff",)):
 
 
 def test_staff_only_gets_document_search():
-    assert [t["name"] for t in tools_for(user("Staff"))] == ["search_documents"]
-    assert len(tools_for(user("Manager"))) == 18
-    assert len(tools_for(user("Admin"))) == 18
+    assert [t["name"] for t in tools_for(user("Staff"))] == ["search_documents", "navigate"]
+    assert len(tools_for(user("Manager"))) == 19
+    assert len(tools_for(user("Admin"))) == 19
 
 
 def test_tool_schemas_forbid_extra_fields():
@@ -172,3 +172,28 @@ async def test_location_tool_calls_backend_and_is_denied_to_staff():
 
     assert not is_error and '"lotInfors": []' in output
     assert seen == ["/WarehouseAPI/Location/GetInforByLocationId/W1.1.1.1.1"]
+
+
+async def test_navigate_emits_ui_action(settings):
+    llm = FakeAnthropic(
+        reply(tool_use("navigate", {"screen": "goodreceipt"}), stop_reason="tool_use"),
+        reply(text_block("Opened.")),
+    )
+    events, final = await run(graph_for(llm, settings))
+
+    action = next(e for e in events if e["event"] == "ui_action")
+    assert action["type"] == "navigate" and action["params"] == {"path": "/goodreceipt"}
+    assert action["version"] == 1 and action["requiresConfirmation"] is False
+    assert final["actions"][0]["id"] == action["id"]
+
+
+async def test_navigate_respects_screen_roles():
+    ctx = ToolContext(user=user("Staff"), engine=None, retriever=None, http=None)
+    output, is_error = await execute_tool("navigate", {"screen": "history"}, ctx)
+    assert is_error and not ctx.ui_actions
+
+    ctx.user = user("Manager")
+    _, is_error = await execute_tool("navigate", {"screen": "history"}, ctx)
+    assert not is_error and ctx.ui_actions[0]["params"] == {"path": "/history"}
+    _, is_error = await execute_tool("navigate", {"screen": "../admin"}, ctx)
+    assert is_error

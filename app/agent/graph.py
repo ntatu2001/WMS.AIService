@@ -28,6 +28,7 @@ class AgentState(TypedDict):
     user: User
     tool_rounds: int
     sources: list[dict]
+    actions: list[dict]
     usage: dict[str, int]
     stop_reason: str | None
 
@@ -38,6 +39,7 @@ def initial_state(messages: list[Any], user: User) -> AgentState:
         user=user,
         tool_rounds=0,
         sources=[],
+        actions=[],
         usage={"input_tokens": 0, "output_tokens": 0},
         stop_reason=None,
     )
@@ -130,12 +132,15 @@ def build_graph(
             }
             for call, (output, is_error) in zip(calls, outputs, strict=True)
         ]
+        for action in ctx.ui_actions:
+            writer({"event": "ui_action", **action})
         rounds = state["tool_rounds"] + 1
         if rounds >= MAX_TOOL_ROUNDS:
             content.append({"type": "text", "text": TOOL_LIMIT_MESSAGE})
         return {
             "messages": [*state["messages"], {"role": "user", "content": content}],
             "tool_rounds": rounds,
+            "actions": [*state["actions"], *ctx.ui_actions],
         }
 
     def next_step(state: AgentState) -> str:
