@@ -6,7 +6,22 @@ to the browser as a `ui_action` event; the browser executes it with the user's o
 
 from typing import Literal
 
-from app.rag.tool_base import PRIVILEGED, Args, Tool, ToolContext, ToolError, queue_action
+from pydantic import Field, model_validator
+
+from app.core.security import allowed_warehouses
+from app.rag.tool_base import (
+    PRIVILEGED,
+    Args,
+    Tool,
+    ToolContext,
+    ToolError,
+    query,
+    queue_action,
+)
+
+Kind = Literal["receipt", "issue"]
+Period = Literal["today", "week", "month", "year", "all"]
+MAX_LINES = 30
 
 # Route key -> (path, roles allowed to open it, None = any signed-in user). Mirrors menuConfig.js
 ROUTES: dict[str, tuple[str, tuple[str, ...] | None]] = {
@@ -36,6 +51,111 @@ async def navigate(ctx: ToolContext, args: NavigateArgs) -> dict:
     return {"status": "shown_to_user", "screen": args.screen}
 
 
+class ApplyFilterArgs(Args):
+    kind: Kind
+    warehouse_id: str | None = Field(None, min_length=1, max_length=100)
+    period: Period | None = Field(None, description="Time window ending today")
+    lot_number: str | None = Field(None, min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _has_filter(self):
+        if not (self.warehouse_id or self.period or self.lot_number):
+            raise ValueError("give at least one filter")
+        return self
+
+
+class Line(Args):
+    material_id: str = Field(min_length=1, max_length=100)
+    quantity: float = Field(gt=0, le=1_000_000_000)
+    lot_number: str | None = Field(
+        None, min_length=1, max_length=100, description="Lot to issue from (issues) or new lot ID"
+    )
+
+
+class PrefillArgs(Args):
+    warehouse_id: str = Field(min_length=1, max_length=100)
+    partner_id: str | None = Field(
+        None,
+        min_length=1,
+        max_length=100,
+        description="Supplier ID (receipt) or customer ID (issue)",
+    )
+    lines: list[Line] = Field(min_length=1, max_length=MAX_LINES)
+
+
+async def _names(ctx: ToolContext, table: str, id_col: str, name_col: str, ids: list[str]) -> dict:
+    """Map each existing ID to its name. Table and columns are fixed by the callers."""
+    sql = (
+        f'SELECT "{id_col}" AS id, "{name_col}" AS name FROM "{table}" '
+        f'WHERE "{id_col}" = ANY(CAST(:ids AS text[]))'
+    )
+    [rows] = await query(ctx, (sql, {"ids": ids}))
+    return {row["id"]: row["name"] for row in rows}
+
+
+async def _warehouse_name(ctx: ToolContext, warehouse_id: str) -> str:
+    allowed = allowed_warehouses(ctx.user)
+    if allowed is not None and warehouse_id not in allowed:
+        raise ToolError(f"Unknown warehouse ID: {warehouse_id}")
+    names = await _names(ctx, "Warehouses", "WarehouseId", "WarehouseName", [warehouse_id])
+    if warehouse_id not in names:
+        raise ToolError(f"Unknown warehouse ID: {warehouse_id}. Use list_warehouses.")
+    return names[warehouse_id]
+
+
+async def apply_filter(ctx: ToolContext, args: ApplyFilterArgs) -> dict:
+    params: dict = {"kind": args.kind}
+    if args.warehouse_id:
+        params["warehouseName"] = await _warehouse_name(ctx, args.warehouse_id)
+        params["warehouseId"] = args.warehouse_id
+    if args.period:
+        params["period"] = args.period
+    if args.lot_number:
+        params["lotNumber"] = args.lot_number
+    queue_action(ctx, "apply_filter", params, f"Filter the {args.kind} list")
+    return {"status": "shown_to_user", "filters": params}
+
+
+def _prefill(kind: Kind, partner_table: tuple[str, str, str]):
+    async def handler(ctx: ToolContext, args: PrefillArgs) -> dict:
+        warehouse_name = await _warehouse_name(ctx, args.warehouse_id)
+        partner_name = None
+        if args.partner_id:
+            partners = await _names(ctx, *partner_table, [args.partner_id])
+            if args.partner_id not in partners:
+                raise ToolError(f"Unknown {partner_table[0][:-1].lower()} ID: {args.partner_id}")
+            partner_name = partners[args.partner_id]
+        material_ids = list({line.material_id for line in args.lines})
+        materials = await _names(ctx, "Materials", "MaterialId", "MaterialName", material_ids)
+        if missing := [m for m in material_ids if m not in materials]:
+            raise ToolError(f"Unknown material ID: {', '.join(missing)}. Use find_material.")
+        params = {
+            "kind": kind,
+            "warehouseId": args.warehouse_id,
+            "warehouseName": warehouse_name,
+            "partnerId": args.partner_id,
+            "partnerName": partner_name,
+            "lines": [
+                {
+                    "materialId": line.material_id,
+                    "materialName": materials[line.material_id],
+                    "quantity": line.quantity,
+                    "lotNumber": line.lot_number,
+                }
+                for line in args.lines
+            ],
+        }
+        queue_action(
+            ctx,
+            f"prefill_{kind}",
+            params,
+            f"Prefill a {kind} for {warehouse_name} with {len(args.lines)} line(s)",
+        )
+        return {"status": "shown_to_user", "note": "The form is filled but not submitted."}
+
+    return handler
+
+
 UI_TOOLS: tuple[Tool, ...] = (
     Tool(
         "navigate",
@@ -45,5 +165,33 @@ UI_TOOLS: tuple[Tool, ...] = (
         "(movement history), catalogue (materials, customers, suppliers).",
         NavigateArgs,
         navigate,
+    ),
+    Tool(
+        "apply_filter",
+        "Open the receipt or issue management list with filters applied for the user. "
+        "warehouse_id must come from list_warehouses; period is a window ending today.",
+        ApplyFilterArgs,
+        apply_filter,
+        PRIVILEGED,
+    ),
+    Tool(
+        "prefill_receipt",
+        "Open the create-receipt form with the warehouse, supplier and material lines already "
+        "filled. The user reviews and submits it; nothing is saved. IDs must come from "
+        "list_warehouses and find_material. Use only when the user asks to create or prepare a "
+        "receipt.",
+        PrefillArgs,
+        _prefill("receipt", ("Suppliers", "SupplierId", "SupplierName")),
+        PRIVILEGED,
+    ),
+    Tool(
+        "prefill_issue",
+        "Open the create-issue form with the warehouse, customer and material lines already "
+        "filled. For each line give the lot to issue from when known. The user reviews and "
+        "submits it; nothing is saved. IDs must come from list_warehouses, find_material and "
+        "find_lots. Use only when the user asks to create or prepare an issue.",
+        PrefillArgs,
+        _prefill("issue", ("Customers", "CustomerId", "CustomerName")),
+        PRIVILEGED,
     ),
 )

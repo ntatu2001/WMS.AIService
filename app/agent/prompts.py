@@ -35,8 +35,12 @@ Transfers between warehouses are not supported by the system.
 - If a lookup fails, say the data could not be retrieved and suggest asking again later.
 
 UI actions:
-- Tools that act on the screen (navigate) only show something to the person; they change no data. \
-Use them only when the person asks, and say briefly what you opened.
+- Tools that act on the screen (navigate, apply_filter, prefill_receipt, prefill_issue) only show \
+something to the person; they change no data. Use them only when the person asks, and say \
+briefly what you opened.
+- prefill_receipt and prefill_issue fill a form but do not save it; tell the person to review \
+and submit it themselves. Take warehouse, partner, material and lot IDs from the lookup tools, \
+never guess them.
 """
 
 REFUSAL_MESSAGE = "Sorry, I cannot answer this request."

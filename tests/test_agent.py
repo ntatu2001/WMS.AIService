@@ -36,8 +36,8 @@ async def run(graph, roles=("Staff",)):
 
 def test_staff_only_gets_document_search():
     assert [t["name"] for t in tools_for(user("Staff"))] == ["search_documents", "navigate"]
-    assert len(tools_for(user("Manager"))) == 19
-    assert len(tools_for(user("Admin"))) == 19
+    assert len(tools_for(user("Manager"))) == 22
+    assert len(tools_for(user("Admin"))) == 22
 
 
 def test_tool_schemas_forbid_extra_fields():
@@ -197,3 +197,87 @@ async def test_navigate_respects_screen_roles():
     assert not is_error and ctx.ui_actions[0]["params"] == {"path": "/history"}
     _, is_error = await execute_tool("navigate", {"screen": "../admin"}, ctx)
     assert is_error
+
+
+def fake_query(tables):
+    """Stand-in for the read-only query helper: answers by table name in the SQL."""
+
+    async def run_query(ctx, *statements):
+        results = []
+        for sql, params in statements:
+            table = next(name for name in tables if f'"{name}"' in sql)
+            results.append(
+                [{"id": i, "name": n} for i, n in tables[table].items() if i in params["ids"]]
+            )
+        return results
+
+    return run_query
+
+
+@pytest.fixture
+def master_data(monkeypatch):
+    tables = {
+        "Warehouses": {"NVL01": "Raw materials"},
+        "Suppliers": {"S1": "Acme"},
+        "Customers": {"C1": "Globex"},
+        "Materials": {"M1": "Steel", "M2": "Copper"},
+    }
+    monkeypatch.setattr("app.rag.ui_tools.query", fake_query(tables))
+
+
+async def test_apply_filter_checks_warehouse(master_data):
+    ctx = ToolContext(user=user("Manager"), engine=None, retriever=None, http=None)
+    _, is_error = await execute_tool(
+        "apply_filter", {"kind": "receipt", "warehouse_id": "NOPE"}, ctx
+    )
+    assert is_error and not ctx.ui_actions
+    _, is_error = await execute_tool("apply_filter", {"kind": "receipt"}, ctx)
+    assert is_error  # needs at least one filter
+
+    _, is_error = await execute_tool(
+        "apply_filter", {"kind": "issue", "warehouse_id": "NVL01", "period": "month"}, ctx
+    )
+    assert not is_error
+    assert ctx.ui_actions[0]["params"] == {
+        "kind": "issue",
+        "warehouseName": "Raw materials",
+        "warehouseId": "NVL01",
+        "period": "month",
+    }
+
+
+async def test_prefill_receipt_resolves_names_and_rejects_unknown_ids(master_data):
+    ctx = ToolContext(user=user("Manager"), engine=None, retriever=None, http=None)
+    arguments = {
+        "warehouse_id": "NVL01",
+        "partner_id": "S1",
+        "lines": [{"material_id": "M1", "quantity": 5}, {"material_id": "M2", "quantity": 2.5}],
+    }
+    _, is_error = await execute_tool("prefill_receipt", arguments, ctx)
+    assert not is_error
+    action = ctx.ui_actions[0]
+    assert action["type"] == "prefill_receipt" and action["requiresConfirmation"] is False
+    assert action["params"]["partnerName"] == "Acme"
+    assert [line["materialName"] for line in action["params"]["lines"]] == ["Steel", "Copper"]
+
+    ctx.ui_actions.clear()
+    bad = {**arguments, "lines": [{"material_id": "NOPE", "quantity": 1}]}
+    output, is_error = await execute_tool("prefill_receipt", bad, ctx)
+    assert is_error and "NOPE" in output and not ctx.ui_actions
+    bad = {**arguments, "lines": [{"material_id": "M1", "quantity": 0}]}
+    assert (await execute_tool("prefill_receipt", bad, ctx))[1]
+    bad = {**arguments, "partner_id": "C1"}  # a customer is not a supplier
+    assert (await execute_tool("prefill_receipt", bad, ctx))[1]
+
+
+async def test_prefill_issue_uses_customers_and_is_denied_to_staff(master_data):
+    ctx = ToolContext(user=user("Staff"), engine=None, retriever=None, http=None)
+    arguments = {
+        "warehouse_id": "NVL01",
+        "partner_id": "C1",
+        "lines": [{"material_id": "M1", "quantity": 1, "lot_number": "L1"}],
+    }
+    assert (await execute_tool("prefill_issue", arguments, ctx))[1]
+    ctx.user = user("Manager")
+    assert not (await execute_tool("prefill_issue", arguments, ctx))[1]
+    assert ctx.ui_actions[0]["params"]["partnerName"] == "Globex"
