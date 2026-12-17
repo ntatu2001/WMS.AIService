@@ -109,3 +109,51 @@ def test_build_messages_starts_with_user_and_adds_date():
     assert [m["role"] for m in messages] == ["user", "assistant", "user"]
     assert "2026-12-11" in messages[-1]["content"][0]["text"]
     assert messages[-1]["content"][1]["text"] == "new"
+
+
+class _FakeResult:
+    def __init__(self, row):
+        self._row = row
+
+    def first(self):
+        return self._row
+
+
+class _FakeEngine:
+    """Records the UPDATE and answers as if `found` rows matched."""
+
+    def __init__(self, found):
+        self.found = found
+        self.calls = []
+
+    def begin(self):
+        engine = self
+
+        class Connection:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def execute(self, statement, params):
+                engine.calls.append(params)
+                return _FakeResult(("id",) if engine.found else None)
+
+        return Connection()
+
+
+def test_action_outcome_is_recorded_for_the_owner_only(settings, make_token):
+    client = _client(settings)
+    url = "/api/v1/actions/6f1f6f0e-2c1e-4a53-9f43-3b1f2f6b7a10/outcome"
+    body = {"status": "succeeded", "detail": "ok"}
+    assert client.post(url, json=body).status_code == 401
+    headers = _bearer(make_token("Manager"))
+    for bad in ({"status": "confirmed"}, {"status": "failed", "extra": 1}):
+        assert client.post(url, headers=headers, json=bad).status_code == 422
+
+    client.app.state.engine = _FakeEngine(found=True)
+    assert client.post(url, headers=headers, json=body).status_code == 204
+    assert client.app.state.engine.calls[0]["status"] == "succeeded"
+    client.app.state.engine = _FakeEngine(found=False)  # other user's or already decided
+    assert client.post(url, headers=headers, json=body).status_code == 404

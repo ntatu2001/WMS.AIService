@@ -41,6 +41,8 @@ class ToolContext:
     http: httpx.AsyncClient
     # UI actions queued by tools during one round; the graph streams them to the browser
     ui_actions: list[dict] = field(default_factory=list)
+    # True once document text is part of this turn; such text must never lead to a write action
+    documents_read: bool = False
 
 
 class Args(BaseModel):

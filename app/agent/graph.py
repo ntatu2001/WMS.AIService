@@ -61,6 +61,17 @@ def _register_source(sources: list[dict], citation) -> dict:
     return {**entry, "citedText": cited_text}
 
 
+def _documents_read(messages: list[Any]) -> bool:
+    """True if the model has called search_documents in this turn, including this round."""
+    for message in messages:
+        content = message["content"]
+        if message["role"] != "assistant" or isinstance(content, str):
+            continue
+        if any(b.type == "tool_use" and b.name == "search_documents" for b in content):
+            return True
+    return False
+
+
 def build_graph(
     *,
     anthropic,
@@ -120,6 +131,7 @@ def build_graph(
         writer = get_stream_writer()
         ctx = ToolContext(user=state["user"], engine=engine, retriever=retriever, http=http)
         calls = [b for b in state["messages"][-1]["content"] if b.type == "tool_use"]
+        ctx.documents_read = _documents_read(state["messages"])
         for call in calls:
             writer({"event": "status", "tool": call.name})
         outputs = await asyncio.gather(*(execute_tool(c.name, c.input, ctx) for c in calls))

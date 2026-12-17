@@ -139,6 +139,32 @@ async def _save_answer(
         ).scalar_one()
 
 
+async def _save_actions(
+    engine, schema: str, conversation_id: uuid.UUID, message_id: int, user_id: str, actions: list
+) -> None:
+    """Keep what the agent proposed, so confirmed changes can be traced."""
+    if not actions:
+        return
+    async with engine.begin() as conn:
+        for action in actions:
+            await conn.execute(
+                text(
+                    f"INSERT INTO {schema}.ui_actions (id, conversation_id, message_id, user_id, "
+                    "type, params, requires_confirmation) VALUES (:id, :conversation_id, "
+                    ":message_id, :user_id, :type, CAST(CAST(:params AS text) AS jsonb), :confirm)"
+                ),
+                {
+                    "id": uuid.UUID(action["id"]),
+                    "conversation_id": conversation_id,
+                    "message_id": message_id,
+                    "user_id": user_id,
+                    "type": action["type"],
+                    "params": json.dumps(action["params"], ensure_ascii=False),
+                    "confirm": action["requiresConfirmation"],
+                },
+            )
+
+
 # Shown in Swagger UI. No conversationId: a made-up id is answered with 404
 CHAT_EXAMPLES = {
     "new conversation": {
@@ -185,6 +211,9 @@ async def chat(
                 "".join(answer),
                 final.get("sources", []),
                 final.get("usage", {"input_tokens": 0, "output_tokens": 0}),
+            )
+            await _save_actions(
+                state.engine, schema, conversation_id, message_id, user.id, final.get("actions", [])
             )
             yield sse("done", {"messageId": message_id})
         except Exception:
