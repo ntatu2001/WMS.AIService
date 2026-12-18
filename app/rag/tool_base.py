@@ -1,9 +1,10 @@
 """Shared building blocks of the tools: context, registry entry, SQL and backend API access."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -38,6 +39,10 @@ class ToolContext:
     engine: AsyncEngine
     retriever: Retriever
     http: httpx.AsyncClient
+    # UI actions queued by tools during one round; the graph streams them to the browser
+    ui_actions: list[dict] = field(default_factory=list)
+    # True once document text is part of this turn; such text must never lead to a write action
+    documents_read: bool = False
 
 
 class Args(BaseModel):
@@ -107,3 +112,19 @@ def segment(value: str) -> str:
     if value in (".", ".."):
         raise ToolError("Invalid ID.")
     return quote(value, safe="")
+
+
+def queue_action(
+    ctx: ToolContext, type: str, params: dict, summary: str, *, confirm: bool = False
+) -> dict:
+    """Queue a UI action for the browser; the server builds the summary from validated params."""
+    action = {
+        "id": str(uuid4()),
+        "type": type,
+        "version": 1,
+        "params": params,
+        "requiresConfirmation": confirm,
+        "summary": summary,
+    }
+    ctx.ui_actions.append(action)
+    return action

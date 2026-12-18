@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.agent.graph import build_graph
-from app.api.v1 import chat, conversations, ingestion
+from app.api.v1 import actions, chat, conversations, ingestion
 from app.core.config import Settings, get_settings
 from app.core.db import create_engine
 from app.rag.indexer import Indexer
@@ -62,7 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    for router in (chat.router, conversations.router, ingestion.router):
+    for router in (chat.router, conversations.router, ingestion.router, actions.router):
         app.include_router(router, prefix="/api/v1")
 
     @app.get("/health")

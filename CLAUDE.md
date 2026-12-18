@@ -56,7 +56,7 @@ PostgreSQL is a Supabase instance that the backend also uses. The backend owns `
 
 **Tools** (`rag/tools.py` for documents, orders and the registry, `rag/warehouse_tools.py` for warehouses, locations, lots, movements and stock takes, `rag/tool_base.py` for shared parts): each is a `Tool` entry with a Pydantic args model (`extra="forbid"`) and allowed roles. Roles are applied twice, when listing tools for the model and again in `execute_tool`. `search_documents` is open to any authenticated user; everything touching orders or stock is Manager/Admin. Model-supplied values only ever become bound parameters; identifiers and grouping columns come from the fixed `SPECS` / `GROUP_COLUMNS`. Queries run in a read-only transaction with a statement timeout. Raise `ToolError` for messages safe to show the model.
 
-A new tool also needs a status label in `WMS-Web-App` (`MessageList.jsx`, `vi.js`, `en.js`). `docs/AI_Chatbot_Question_Catalog.md` lists the questions the tools must answer. `tests/test_warehouse_sql.py` runs their SQL in `ai_test` when `TEST_DATABASE_URL` is set.
+A new tool (including a UI action) also needs a status label in `WMS-Web-App` (`MessageList.jsx`, `vi.js`, `en.js`). `docs/AI_Chatbot_Question_Catalog.md` lists the questions the tools must answer. `tests/test_warehouse_sql.py` runs their SQL in `ai_test` when `TEST_DATABASE_URL` is set.
 
 Data facts the warehouse tools depend on:
 - The backend stores issued quantities in `InventoryLogs` as negative numbers; the SQL accepts either sign.
@@ -69,4 +69,6 @@ Data facts the order tools depend on:
 - Lot numbers are `InventoryReceiptEntries.LotNumber` for receipts and `IssueLots.MaterialLotId` for issues.
 - Order dates are `timestamp without time zone` in Vietnam local time.
 
-**Chat API contract** (`api/v1/chat.py`): Server-Sent Events `meta`, `status`, `delta`, `citation`, `done`, `error`. `WMS-Web-App` parses these, so change both together. The per-user rate limit is in memory and assumes a single instance.
+**UI actions** (`rag/ui_tools.py`): tools that ask the web app to do something (`navigate`, `apply_filter`, `prefill_receipt`, `prefill_issue`, `update_lot_status`). A handler validates against real data and calls `queue_action`; `run_tools` streams the result as a `ui_action` event and the browser executes it with the user's own session. The service itself still never writes to the business tables. Rules that are easy to break: `update_lot_status` has `confirm=True`, so the browser must show a card and call the backend only after a click; a write tool is rejected when `search_documents` was called earlier in the same turn (`ToolContext.documents_read`), so document text cannot cause a change; the confirmation text is built from validated params, never from model text. Emitted actions are stored in `ai.ui_actions`; `POST /api/v1/actions/{id}/outcome` records what the user decided. Order status is derived by the backend from lot statuses, so there is deliberately no tool that sets it. `uv run python -m eval.actions` checks tool choice against the real model (needs `ANTHROPIC_API_KEY`).
+
+**Chat API contract** (`api/v1/chat.py`): Server-Sent Events `meta`, `status`, `delta`, `citation`, `ui_action`, `done`, `error`. `WMS-Web-App` parses these, so change both together. The per-user rate limit is in memory and assumes a single instance.

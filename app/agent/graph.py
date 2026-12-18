@@ -28,6 +28,7 @@ class AgentState(TypedDict):
     user: User
     tool_rounds: int
     sources: list[dict]
+    actions: list[dict]
     usage: dict[str, int]
     stop_reason: str | None
 
@@ -38,6 +39,7 @@ def initial_state(messages: list[Any], user: User) -> AgentState:
         user=user,
         tool_rounds=0,
         sources=[],
+        actions=[],
         usage={"input_tokens": 0, "output_tokens": 0},
         stop_reason=None,
     )
@@ -57,6 +59,17 @@ def _register_source(sources: list[dict], citation) -> dict:
         }
         sources.append(entry)
     return {**entry, "citedText": cited_text}
+
+
+def _documents_read(messages: list[Any]) -> bool:
+    """True if the model has called search_documents in this turn, including this round."""
+    for message in messages:
+        content = message["content"]
+        if message["role"] != "assistant" or isinstance(content, str):
+            continue
+        if any(b.type == "tool_use" and b.name == "search_documents" for b in content):
+            return True
+    return False
 
 
 def build_graph(
@@ -118,6 +131,7 @@ def build_graph(
         writer = get_stream_writer()
         ctx = ToolContext(user=state["user"], engine=engine, retriever=retriever, http=http)
         calls = [b for b in state["messages"][-1]["content"] if b.type == "tool_use"]
+        ctx.documents_read = _documents_read(state["messages"])
         for call in calls:
             writer({"event": "status", "tool": call.name})
         outputs = await asyncio.gather(*(execute_tool(c.name, c.input, ctx) for c in calls))
@@ -130,12 +144,15 @@ def build_graph(
             }
             for call, (output, is_error) in zip(calls, outputs, strict=True)
         ]
+        for action in ctx.ui_actions:
+            writer({"event": "ui_action", **action})
         rounds = state["tool_rounds"] + 1
         if rounds >= MAX_TOOL_ROUNDS:
             content.append({"type": "text", "text": TOOL_LIMIT_MESSAGE})
         return {
             "messages": [*state["messages"], {"role": "user", "content": content}],
             "tool_rounds": rounds,
+            "actions": [*state["actions"], *ctx.ui_actions],
         }
 
     def next_step(state: AgentState) -> str:

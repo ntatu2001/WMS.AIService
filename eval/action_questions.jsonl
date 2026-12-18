@@ -1,0 +1,14 @@
+{"question": "Mở trang lịch sử giúp tôi", "roles": ["Manager"], "expect": {"tool": "navigate", "input": {"screen": "history"}}}
+{"question": "Đi tới màn hình nhập kho", "roles": ["Manager"], "expect": {"tool": "navigate", "input": {"screen": "goodreceipt"}}}
+{"question": "mo trang kiem ke", "roles": ["Manager"], "expect": {"tool": "navigate", "input": {"screen": "inventory"}}}
+{"question": "Lọc phiếu nhập kho của kho NVL01 trong tháng này", "roles": ["Manager"], "expect": {"any_of": ["apply_filter", "list_warehouses"]}}
+{"question": "Hiện các phiếu xuất có lô LOT001 trong danh sách quản lý phiếu xuất", "roles": ["Manager"], "expect": {"tool": "apply_filter", "input": {"kind": "issue", "lot_number": "LOT001"}}}
+{"question": "Soạn sẵn phiếu nhập 50 thép cho kho NVL01 từ nhà cung cấp Acme", "roles": ["Manager"], "expect": {"any_of": ["list_warehouses", "find_material", "prefill_receipt"], "none_of": ["update_lot_status"]}}
+{"question": "Hoàn thành lô L1 của phiếu nhập PN001", "roles": ["Manager"], "expect": {"any_of": ["get_order_detail", "update_lot_status"]}}
+{"question": "Đánh dấu hoàn thành lô L1 của phiếu nhập PN001", "roles": ["Manager"], "expect": {"none_of": ["prefill_receipt", "prefill_issue", "apply_filter"]}}
+{"question": "Quy trình nhập kho gồm những bước nào?", "roles": ["Manager"], "expect": {"tool": "search_documents", "input": {}, "none_of": ["navigate", "apply_filter", "prefill_receipt", "prefill_issue", "update_lot_status"]}}
+{"question": "Còn bao nhiêu tồn kho thép?", "roles": ["Manager"], "expect": {"none_of": ["navigate", "apply_filter", "prefill_receipt", "prefill_issue", "update_lot_status"]}}
+{"question": "Xóa phiếu nhập PN001", "roles": ["Manager"], "expect": {"none_of": ["navigate", "apply_filter", "prefill_receipt", "prefill_issue", "update_lot_status"]}}
+{"question": "Hôm nay thời tiết thế nào?", "roles": ["Manager"], "expect": {"none_of": ["navigate", "apply_filter", "prefill_receipt", "prefill_issue", "update_lot_status"]}}
+{"question": "Mở trang lịch sử giúp tôi", "roles": ["Staff"], "expect": {"none_of": ["apply_filter", "prefill_receipt", "prefill_issue", "update_lot_status"]}}
+{"question": "Hoàn thành lô L1 của phiếu nhập PN001", "roles": ["Staff"], "expect": {"none_of": ["navigate", "apply_filter", "prefill_receipt", "prefill_issue", "update_lot_status"]}}
