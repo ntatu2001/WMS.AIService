@@ -79,6 +79,9 @@ data: {"text": "A stock take has "}
 event: citation
 data: {"index": 1, "title": "Warehouse SOP › Stock take", "source": "doc:8c1d...#12", "citedText": "Count every pallet..."}
 
+event: ui_action
+data: {"id": "6f1f6f0e-...", "type": "navigate", "version": 1, "params": {"path": "/history"}, "requiresConfirmation": false, "summary": "Open the history screen"}
+
 event: done
 data: {"messageId": 42}
 ```
@@ -89,6 +92,7 @@ data: {"messageId": 42}
 | `status` | A lookup starts (zero or more) | Show a progress label |
 | `delta` | Part of the answer (many) | Append `text` to the current answer |
 | `citation` | A source is used (zero or more) | Add it to the source list |
+| `ui_action` | The assistant asks the UI to do something (zero or more, see below) | Run it through an allowlist; ask the user first if it changes data |
 | `done` | Last, on success | Stop the spinner; the answer is saved |
 | `error` | Last, on failure | Show `message` and offer to retry |
 
@@ -116,8 +120,24 @@ The `error` data is `{"code": "internal", "message": "Could not answer, please t
 | `get_lot_history` | Reading lot history |
 | `inventory_movement_report` | Building the movement report |
 | `search_stock_takes` | Looking up stock takes |
+| `navigate` | Opening the screen |
+| `apply_filter` | Applying the filter |
+| `prefill_receipt` | Preparing the receipt |
+| `prefill_issue` | Preparing the issue |
+| `update_lot_status` | Preparing the lot status change |
 
 Show a generic label for unknown values.
+
+**UI actions.** `ui_action` data is `{id, type, version, params, requiresConfirmation, summary}`. The UI must keep an allowlist of `type` and `version`, validate `params` again, and ignore anything unknown. It runs the action with the user's own session, so the backend still checks the user's role.
+
+| `type` | `params` | Roles | Effect |
+|---|---|---|---|
+| `navigate` | `{path}` | per screen | Open a screen |
+| `apply_filter` | `{kind, warehouseId?, warehouseName?, period?, lotNumber?}` | Manager, Admin | Open the receipt/issue management tab with filters |
+| `prefill_receipt`, `prefill_issue` | `{kind, warehouseId, warehouseName, partnerId?, partnerName?, lines[{materialId, materialName, quantity, lotNumber?}]}` | Manager, Admin | Fill the create form; nothing is saved |
+| `update_lot_status` | `{kind, orderId, lotNumber, lotId, from, status}` | Manager, Admin | **Needs confirmation.** Change one receipt/issue lot status |
+
+`summary` is English text built by the server for logs and simple clients; a localized UI should build its own text from `params`. An action that changes data must never run on arrival: show a card, call the backend only after the user confirms, then report the result with `POST /api/v1/actions/{id}/outcome`.
 
 **Citations.**
 
@@ -126,6 +146,10 @@ Show a generic label for unknown values.
 - Only document answers have citations. Order and stock answers have none.
 
 **Rendering.** Answers can contain Markdown. Render it safely, without raw HTML. The answer is in the language of the question; error messages from the service are in English.
+
+### `POST /api/v1/actions/{id}/outcome`
+
+Records what the user did with an action that needed confirmation. Body: `{"status": "succeeded" | "failed" | "cancelled", "detail"?: string (max 500)}`. Returns `204`. Returns `404` if the action is not yours, needs no confirmation, or was already decided. The service does not perform the change; the browser does.
 
 ### Client example
 
