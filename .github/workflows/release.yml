@@ -1,0 +1,53 @@
+name: Release
+
+# Every merged PR into main is a release: tag v1.1.<PR number> + GitHub Release.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create tag and release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          TAG="v1.1.${PR_NUMBER}"
+
+          # Previous release, used as the start of the generated change list.
+          PREV_TAG="$(gh release list --repo "$REPO" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+
+          {
+            echo "## ${PR_TITLE}"
+            echo
+            echo "${PR_BODY}"
+            echo
+            echo "Pull request: ${PR_URL} by @${PR_AUTHOR}"
+            echo
+          } > notes.md
+
+          args=("$TAG" --repo "$REPO" --target "$MERGE_SHA" --title "$TAG: $PR_TITLE" \
+                --notes-file notes.md --generate-notes)
+          if [ -n "$PREV_TAG" ]; then
+            args+=(--notes-start-tag "$PREV_TAG")
+          fi
+
+          gh release create "${args[@]}"
